@@ -1,0 +1,299 @@
+// Host behavior the starter must keep for any domain: binding before work,
+// parallel starts, bounded revisions, refused acceptance, recovery and cancel.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { access, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import workflow from "../src/workflow.ts";
+import { parseRoster, preview } from "../src/host/bindings.ts";
+import { ScriptedExecutor, buildPrompt, extractResult } from "../src/host/executors.ts";
+import type { Trace } from "../src/host/executors.ts";
+import { parseJournal, runWorkflow } from "../src/host/runner.ts";
+import type { Workflow } from "../src/host/types.ts";
+import { BINDINGS, events, loadTrace, scratchRoot, scripted } from "./helpers.ts";
+
+const exists = (p: string) => access(p).then(() => true, () => false);
+
+const ROSTER = `
+# comment
+[[familiar]]
+id = "nova"
+display_name = "Nova"
+role = "Queen / Orchestrator"
+
+[[familiar]]
+id = "sage"
+display_name = "Sage"
+
+[[familiar]]
+id = "charm"
+display_name = "Charm"
+`;
+
+test("preview names an unbound capability and the eligible familiars before work starts", () => {
+  const roster = parseRoster(ROSTER);
+  assert.deepEqual(roster.map((f) => f.id), ["nova", "sage", "charm"]);
+
+  const p = preview(workflow, roster, { capabilities: { "source-review": "sage", coordination: "nova" } });
+  assert.equal(p.ok, false);
+  assert.match(p.problems.join("\n"), /"editorial-writing" is unbound.*nova, sage, charm/);
+
+  const ghost = preview(workflow, roster, { capabilities: { ...BINDINGS, "editorial-writing": "ghost" } });
+  assert.match(ghost.problems.join("\n"), /"ghost", which is not in this Coven/);
+
+  const good = preview(workflow, roster, { capabilities: BINDINGS });
+  assert.equal(good.ok, true);
+  assert.deepEqual(good.waves, [["checkSources", "draft"], ["review"]]);
+});
+
+test("independent steps run in parallel; source findings are reused across revisions", async () => {
+  const root = await scratchRoot();
+  const exec = new ScriptedExecutor(await loadTrace("desktop"), root);
+  const res = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: exec });
+  assert.equal(res.status, "accepted");
+  assert.equal(exec.maxInFlight, 2);
+  assert.deepEqual(
+    exec.calls.map((c) => c.attemptId),
+    ["checkSources.a1", "draft.a1", "review.a1", "draft.a2", "review.a2"],
+  );
+  const revision = exec.calls.find((c) => c.attemptId === "draft.a2")!;
+  assert.ok(revision.inputs["revision:review.findings"].includes("any device"));
+  assert.ok(revision.inputs["revision:draft.output"].startsWith("Recover your draft on any device."));
+  assert.equal(exec.calls.find((c) => c.attemptId === "review.a2")!.familiar, "nova");
+});
+
+test("the revision limit ends in needs-operator and exports nothing", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  const reject = trace.steps.review[0];
+  trace.steps.review = [reject, reject, reject];
+  const res = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(trace, root) });
+  assert.equal(res.status, "needs-operator");
+  assert.match(res.reason!, /revision limit \(2\)/);
+  assert.equal(res.attempts.filter((a) => a.step === "draft").length, 3);
+  assert.equal(await exists(join(res.runDir, "draft.md")), false);
+});
+
+test("the host refuses an acceptance whose quote is not in the source", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("mobile");
+  const accept = trace.steps.review[0].output as any;
+  accept.claims[0] = { ...accept.claims[0], quote: "Draft recovery is available on iOS and Android." };
+  const res = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(trace, root) });
+  assert.equal(res.status, "needs-operator");
+  assert.match(res.reason!, /claim 1: quote is not verbatim in mobile-roadmap/);
+  assert.equal(await exists(join(res.runDir, "receipt.json")), false);
+  assert.ok((await events(res.runDir)).some((e) => e.type === "acceptance.refused"));
+});
+
+test("a malformed decision goes to the operator instead of being guessed at", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("mobile");
+  trace.steps.review = [{ output: "Looks great, ship it!" }];
+  const res = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(trace, root) });
+  assert.equal(res.status, "needs-operator");
+  assert.match(res.reason!, /not valid JSON/);
+});
+
+test("an interrupted run resumes from its journal without redoing finished work", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  const crashing: Trace = structuredClone(trace);
+  crashing.steps.review = [{ fail: "coordinator process killed" }];
+
+  const first = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(crashing, root) });
+  assert.equal(first.status, "interrupted");
+
+  // The builder edits the brief while the run is down; the run keeps its snapshot.
+  await writeFile(join(root, "brief.md"), "Audience: someone else entirely\n");
+
+  // The resumed review is the run's second review attempt (entries are indexed by attempt).
+  const resumedTrace: Trace = structuredClone(trace);
+  resumedTrace.steps.review = [trace.steps.review[0], trace.steps.review[0], trace.steps.review[1]];
+  const exec = new ScriptedExecutor(resumedTrace, root);
+  const resumed = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: exec, resume: first.runId });
+  assert.equal(resumed.status, "accepted");
+  assert.deepEqual(exec.calls.map((c) => c.attemptId), ["review.a2", "draft.a2", "review.a3"]);
+  assert.match(await readFile(join(resumed.runDir, "brief.md"), "utf8"), /on desktop/);
+
+  const evs = await events(resumed.runDir);
+  assert.ok(evs.some((e) => e.type === "run.resumed"));
+  assert.equal(evs.filter((e) => e.type === "run.accepted").length, 1);
+
+  // Resuming an accepted run is a no-op: acceptance is recorded once.
+  const again = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: exec, resume: first.runId });
+  assert.equal(again.status, "accepted");
+  assert.equal((await events(resumed.runDir)).filter((e) => e.type === "run.accepted").length, 1);
+});
+
+test("cancelling with work in flight withholds every export", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  trace.steps.checkSources[0].delayMs = 500;
+  trace.steps.draft[0].delayMs = 500;
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 50);
+  const res = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: new ScriptedExecutor(trace, root),
+    signal: controller.signal,
+  });
+  assert.equal(res.status, "cancelled");
+  assert.equal(await exists(join(res.runDir, "draft.md")), false);
+  assert.equal(await exists(join(res.runDir, "receipt.json")), false);
+});
+
+// ---- regressions from Cody's review -------------------------------------
+
+test("an empty or tiny claim cannot satisfy the trace check", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("mobile");
+  (trace.steps.review[0].output as any).claims = [{ text: "", sourceId: "mobile-roadmap", quote: "" }];
+  const res = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(trace, root) });
+  assert.equal(res.status, "needs-operator");
+  assert.match(res.reason!, /at least 3 words/);
+  assert.equal(await exists(join(res.runDir, "receipt.json")), false);
+});
+
+test("the run deadline stops a hung attempt instead of waiting for it", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  trace.steps.draft[0].delayMs = 5000;
+  const started = Date.now();
+  const res = await runWorkflow({
+    root,
+    workflow: { ...workflow, limits: { ...workflow.limits, deadlineMs: 150 } },
+    bindings: BINDINGS,
+    executor: new ScriptedExecutor(trace, root),
+  });
+  assert.equal(res.status, "needs-operator");
+  assert.match(res.reason!, /deadline/);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started}ms`);
+});
+
+test("a crash between the accept decision and run.accepted is finished by resume, once", async () => {
+  const root = await scratchRoot();
+  const first = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: await scripted("desktop", root) });
+  const journal = join(first.runDir, "events.jsonl");
+  const kept = (await readFile(journal, "utf8")).split("\n").filter((l) => l && !l.includes('"run.accepted"'));
+  await writeFile(journal, kept.join("\n") + "\n");
+  await writeFile(join(first.runDir, "receipt.json"), "stale");
+
+  const resumed = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: await scripted("desktop", root),
+    resume: first.runId,
+  });
+  assert.equal(resumed.status, "accepted");
+  const evs = await events(resumed.runDir);
+  assert.equal(evs.filter((e) => e.type === "run.accepted").length, 1);
+  assert.equal(JSON.parse(await readFile(join(resumed.runDir, "receipt.json"), "utf8")).accepted.attemptId, "draft.a2");
+});
+
+test("a torn final journal line is dropped; corruption mid-journal is fatal", () => {
+  assert.equal(parseJournal('{"t":"x","type":"a"}\n{"t":"y","ty').length, 1);
+  assert.throws(() => parseJournal('{"t":"x","ty\n{"t":"y","type":"b"}\n'), /line 1 is corrupt/);
+});
+
+test("resume refuses to send work to familiars the run did not start with", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  trace.steps.review = [{ fail: "killed" }];
+  const first = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(trace, root) });
+  assert.equal(first.status, "interrupted");
+  await assert.rejects(
+    runWorkflow({
+      root,
+      workflow,
+      bindings: { ...BINDINGS, coordination: "astra" },
+      executor: await scripted("desktop", root),
+      resume: first.runId,
+    }),
+    /bindings changed since the run started \(coordination: nova -> astra\)/,
+  );
+});
+
+test("preview rejects a read the runner could never satisfy", () => {
+  const roster = parseRoster(ROSTER);
+  const bad = {
+    ...workflow,
+    steps: { ...workflow.steps, draft: { ...workflow.steps.draft, reads: ["brief", "review.findings"] } },
+  };
+  const p = preview(bad, roster, { capabilities: BINDINGS });
+  assert.equal(p.ok, false);
+  assert.match(p.problems.join("\n"), /draft reads "review.findings"/);
+});
+
+test("pipelined scheduling: a step starts when its own reads are ready, not when its wave finishes", async () => {
+  const root = await scratchRoot();
+  const line = "To recover a draft on desktop, reopen the editor and choose Recover draft.";
+  const wf: Workflow = {
+    ...workflow,
+    steps: {
+      fast: { capability: "source-review", reads: ["brief"], produce: "fast" },
+      slow: { capability: "source-review", reads: ["brief"], produce: "slow" },
+      after: { capability: "editorial-writing", reads: ["fast.output"], produce: "after" },
+      review: {
+        capability: "coordination",
+        reads: ["slow.output", "after.output"],
+        decide: "decide",
+        on: {
+          accept: { export: { "draft.md": "after.output", "claims.json": "review.claims" } },
+          requestChanges: { returnTo: "after", include: [], then: "review", maxRevisions: 1, onLimit: "needs-operator" },
+        },
+      },
+    },
+  };
+  const trace: Trace = {
+    steps: {
+      fast: [{ delayMs: 10, output: "fast" }],
+      slow: [{ delayMs: 300, output: "slow" }],
+      after: [{ delayMs: 10, output: line }],
+      review: [
+        {
+          output: {
+            decision: "accept",
+            findings: [],
+            claims: [{ text: line, sourceId: "desktop-release", quote: line }],
+          },
+        },
+      ],
+    },
+  };
+  const res = await runWorkflow({ root, workflow: wf, bindings: BINDINGS, executor: new ScriptedExecutor(trace, root) });
+  assert.equal(res.status, "accepted");
+  const order = (await events(res.runDir)).map((e) => `${e.type}:${e.attemptId ?? ""}`);
+  assert.ok(
+    order.indexOf("attempt.dispatched:after.a1") < order.indexOf("attempt.completed:slow.a1"),
+    `after should start while slow is still running:\n${order.join("\n")}`,
+  );
+});
+
+test("coven executor: prompt carries the contract and stream-json results are parsed", () => {
+  const prompt = buildPrompt({
+    runId: "run-x",
+    workId: "review",
+    attemptId: "review.a1",
+    attempt: 1,
+    step: "review",
+    capability: "coordination",
+    familiar: "nova",
+    kind: "decide",
+    instruction: "Decide.",
+    inputs: { brief: "Audience: x" },
+    allowedEffects: ["read the supplied inputs"],
+  });
+  assert.match(prompt, /"decision": "accept" \| "requestChanges"/);
+  assert.match(prompt, /## Input: brief/);
+
+  const jsonl = [
+    '{"type":"system","subtype":"init"}',
+    '{"type":"result","subtype":"success","is_error":false,"result":"hello"}',
+  ].join("\n");
+  assert.equal(extractResult(jsonl), "hello");
+  assert.equal(extractResult('{"type":"result","is_error":true,"error":"boom"}'), null);
+});

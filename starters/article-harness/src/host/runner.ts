@@ -1,0 +1,550 @@
+// The starter host: schedules steps, versions outputs by attempt, journals
+// every transition, and records acceptance only after mechanical checks pass.
+//
+// Durability model: runs/<run-id>/events.jsonl is append-only. Inputs are
+// snapshotted at start, and attempt outputs are stored by attempt ID, so a run
+// can be resumed by replaying its journal. In a full Coven deployment the
+// daemon ledger is the execution record of authority; this journal is the
+// starter's local, inspectable export.
+import { appendFile, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { dirname, join } from "node:path";
+import { checkClaims, parseDecision, sha256 } from "./validate.ts";
+import { planWaves } from "./bindings.ts";
+import { isDecideStep } from "./types.ts";
+import type {
+  Assignment,
+  AttemptRecord,
+  Claim,
+  DecideStep,
+  Executor,
+  RunResult,
+  RunStatus,
+  Workflow,
+} from "./types.ts";
+
+export interface RunOptions {
+  /** Directory the workflow's input paths are relative to. */
+  root: string;
+  workflow: Workflow;
+  /** Capability -> familiar id, already validated by preview(). */
+  bindings: Record<string, string>;
+  executor: Executor;
+  runsDir?: string;
+  signal?: AbortSignal;
+  /** Resume an existing run instead of starting a new one. */
+  resume?: string;
+  runId?: string;
+}
+
+type Event = { t: string; type: string } & Record<string, unknown>;
+
+interface State {
+  outputs: Map<string, { attemptId: string; content: string }>;
+  attemptCounts: Map<string, number>;
+  attempts: Map<string, AttemptRecord>;
+  decided: Set<string>;
+  revisions: Map<string, number>;
+  extra: Map<string, Record<string, string>>;
+  terminal?: { status: RunStatus; reason?: string };
+}
+
+const EFFECTS = ["read the supplied inputs", "return text to the host"];
+
+export function newRunId(): string {
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  return `run-${stamp}-${randomBytes(3).toString("hex")}`;
+}
+
+function inputPaths(wf: Workflow): Record<string, string> {
+  const paths: Record<string, string> = { brief: wf.inputs.brief, rubric: wf.inputs.rubric };
+  for (const [id, p] of Object.entries(wf.inputs.sources)) paths[`source:${id}`] = p;
+  return paths;
+}
+
+function emptyState(): State {
+  return {
+    outputs: new Map(),
+    attemptCounts: new Map(),
+    attempts: new Map(),
+    decided: new Set(),
+    revisions: new Map(),
+    extra: new Map(),
+  };
+}
+
+export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
+  const wf = opts.workflow;
+  planWaves(wf); // refuse a workflow whose reads can never be satisfied
+  const runsDir = opts.runsDir ?? join(opts.root, "runs");
+  const runId = opts.resume ?? opts.runId ?? newRunId();
+  const runDir = join(runsDir, runId);
+  const journal = join(runDir, "events.jsonl");
+  const signal = opts.signal ?? new AbortController().signal;
+  const paths = inputPaths(wf);
+  const state = emptyState();
+
+  const emit = async (type: string, data: Record<string, unknown> = {}) => {
+    const ev: Event = { t: new Date().toISOString(), type, ...data };
+    await appendFile(journal, JSON.stringify(ev) + "\n");
+    return ev;
+  };
+
+  // ---- start or resume -------------------------------------------------
+  let startedAt: string;
+  let startedInputs: Record<string, string> | undefined;
+  if (opts.resume) {
+    if (!/^[\w.-]+$/.test(runId) || runId.includes("..")) throw new Error(`invalid run id "${runId}"`);
+    const events = parseJournal(await readFile(journal, "utf8"));
+    const started = events.find((e) => e.type === "run.started");
+    if (!started) throw new Error(`${runId}: journal has no run.started event`);
+    startedAt = started.t;
+    startedInputs = started.inputs as Record<string, string>;
+    // Resumed work goes to the familiars the run started with, or nowhere.
+    const was = started.bindings as Record<string, string>;
+    const drift = Object.keys({ ...was, ...opts.bindings }).filter((k) => was[k] !== opts.bindings[k]);
+    if (drift.length) {
+      throw new Error(
+        `${runId}: bindings changed since the run started (${drift
+          .map((k) => `${k}: ${was[k] ?? "none"} -> ${opts.bindings[k] ?? "none"}`)
+          .join(", ")}). Restore coven.bindings.json or start a new run.`,
+      );
+    }
+    await replay(events, state, runDir, wf);
+    if (state.terminal && state.terminal.status !== "interrupted") {
+      return result(runId, runDir, state.terminal.status, state, state.terminal.reason);
+    }
+    state.terminal = undefined;
+    for (const a of state.attempts.values()) {
+      if (a.status === "dispatched") {
+        a.status = "abandoned";
+        await emit("attempt.abandoned", {
+          attemptId: a.attemptId,
+          reason: "no completion recorded; assignment had no external effects, so it is redispatched",
+        });
+      }
+    }
+    await emit("run.resumed", { reused: [...state.outputs.values()].map((o) => o.attemptId) });
+  } else {
+    await mkdir(join(runDir, "inputs"), { recursive: true });
+    await mkdir(join(runDir, "attempts"), { recursive: true });
+    const digests: Record<string, string> = {};
+    for (const [name, rel] of Object.entries(paths)) {
+      const dest = join(runDir, "inputs", rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await copyFile(join(opts.root, rel), dest);
+      digests[name] = sha256(await readFile(dest, "utf8"));
+    }
+    startedAt = (
+      await emit("run.started", {
+        runId,
+        workflow: wf.name,
+        executor: opts.executor.name,
+        bindings: opts.bindings,
+        inputs: digests,
+      })
+    ).t;
+  }
+
+  // Inputs always come from the run's snapshot, never the live files.
+  const inputs: Record<string, string> = {};
+  for (const [name, rel] of Object.entries(paths)) {
+    inputs[name] = await readFile(join(runDir, "inputs", rel), "utf8");
+  }
+  if (startedInputs) {
+    for (const [name, digest] of Object.entries(startedInputs)) {
+      if (sha256(inputs[name] ?? "") !== digest) {
+        throw new Error(`${runId}: input snapshot "${name}" does not match its journaled digest`);
+      }
+    }
+  }
+  const sources: Record<string, string> = {};
+  for (const id of Object.keys(wf.inputs.sources)) sources[id] = inputs[`source:${id}`];
+
+  // The time budget belongs to the run, not to each process that works on it.
+  const deadline = Date.parse(startedAt) + wf.limits.deadlineMs;
+  const deadlineSignal = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
+  const attemptSignal = AbortSignal.any([signal, deadlineSignal]);
+
+  // ---- main loop -------------------------------------------------------
+  // Pipelined: a step starts as soon as its reads are satisfied and a
+  // concurrency slot is free. Work in flight always settles (and is
+  // journaled) before the run takes a terminal state.
+  const inFlight = new Map<string, Promise<{ id: string; ok: boolean; error?: unknown }>>();
+  let failure: { error: unknown } | undefined;
+  const settle = async () => {
+    await Promise.all(inFlight.values());
+    inFlight.clear();
+  };
+
+  while (!state.terminal) {
+    if (signal.aborted || Date.now() > deadline || deadlineSignal.aborted || failure) {
+      const hadWork = inFlight.size > 0 || failure !== undefined;
+      await settle();
+      if (signal.aborted) {
+        const reason = hadWork ? "operator cancelled with work in flight" : "operator cancelled";
+        await emit("run.cancelled", { reason });
+        state.terminal = { status: "cancelled", reason: "operator cancelled" };
+      } else if (Date.now() > deadline || deadlineSignal.aborted) {
+        const reason = hadWork ? "run deadline exceeded with work in flight" : "run deadline exceeded";
+        await emit("run.needs-operator", { reason });
+        state.terminal = { status: "needs-operator", reason: "run deadline exceeded" };
+      } else {
+        const err = failure!.error as Error | undefined;
+        const reason = String(err?.message ?? err);
+        await emit("run.interrupted", { reason, resume: `run --resume ${runId}` });
+        state.terminal = { status: "interrupted", reason };
+      }
+      break;
+    }
+
+    // Apply any decision that has been produced but not yet acted on.
+    let decidedNow = false;
+    for (const [id, step] of Object.entries(wf.steps)) {
+      if (!isDecideStep(step)) continue;
+      const out = state.outputs.get(id);
+      if (!out || state.decided.has(out.attemptId)) continue;
+      await decide(id, step, out);
+      decidedNow = true;
+      if (state.terminal) break;
+    }
+    if (state.terminal) break;
+    if (decidedNow) continue;
+
+    const slots = Math.max(1, wf.limits.concurrency) - inFlight.size;
+    const ready = Object.keys(wf.steps).filter(
+      (id) => !state.outputs.has(id) && !inFlight.has(id) && readsSatisfied(id),
+    );
+    for (const id of ready.slice(0, Math.max(0, slots))) {
+      inFlight.set(
+        id,
+        dispatch(id).then(
+          () => ({ id, ok: true }),
+          (error) => ({ id, ok: false, error }),
+        ),
+      );
+    }
+    if (inFlight.size === 0) {
+      await emit("run.needs-operator", { reason: "no step is ready and no decision is pending" });
+      state.terminal = { status: "needs-operator", reason: "workflow stalled" };
+      break;
+    }
+
+    const done = await Promise.race(inFlight.values());
+    inFlight.delete(done.id);
+    if (!done.ok && !failure) failure = { error: done.error };
+  }
+  await settle();
+
+  return result(runId, runDir, state.terminal!.status, state, state.terminal!.reason);
+
+  // ---- helpers (closures over run state) -------------------------------
+  function readsSatisfied(id: string): boolean {
+    return wf.steps[id].reads.every((r) => {
+      if (r.endsWith(".output")) return state.outputs.has(r.slice(0, -".output".length));
+      return r === "sources" || r === "brief" || r === "rubric" || (r.startsWith("source:") && r in inputs);
+    });
+  }
+
+  function gatherReads(id: string): Record<string, string> {
+    const got: Record<string, string> = {};
+    for (const r of wf.steps[id].reads) {
+      if (r === "sources") {
+        for (const sid of Object.keys(sources)) got[`source:${sid}`] = sources[sid];
+      } else if (r.endsWith(".output")) {
+        got[r] = state.outputs.get(r.slice(0, -".output".length))!.content;
+      } else {
+        got[r] = inputs[r];
+      }
+    }
+    return { ...got, ...(state.extra.get(id) ?? {}) };
+  }
+
+  async function dispatch(id: string): Promise<void> {
+    const step = wf.steps[id];
+    const n = (state.attemptCounts.get(id) ?? 0) + 1;
+    state.attemptCounts.set(id, n);
+    const attemptId = `${id}.a${n}`;
+    const familiar = opts.bindings[step.capability];
+    const read = gatherReads(id);
+    const readDigests = Object.fromEntries(Object.entries(read).map(([k, v]) => [k, sha256(v)]));
+    const rec: AttemptRecord = { attemptId, step: id, familiar, read: readDigests, status: "dispatched" };
+    state.attempts.set(attemptId, rec);
+    await emit("attempt.dispatched", { attemptId, step: id, familiar, read: readDigests });
+
+    const assignment: Assignment = {
+      runId,
+      workId: id,
+      attemptId,
+      attempt: n,
+      step: id,
+      capability: step.capability,
+      familiar,
+      kind: isDecideStep(step) ? "decide" : "produce",
+      instruction: isDecideStep(step) ? step.decide : step.produce,
+      inputs: read,
+      allowedEffects: EFFECTS,
+    };
+    try {
+      const output = await opts.executor.execute(assignment, attemptSignal);
+      await writeFile(join(runDir, "attempts", `${attemptId}.out`), output);
+      rec.status = "completed";
+      rec.outputDigest = sha256(output);
+      state.outputs.set(id, { attemptId, content: output });
+      await emit("attempt.completed", { attemptId, outputDigest: rec.outputDigest });
+    } catch (err) {
+      rec.status = "failed";
+      await emit("attempt.failed", { attemptId, error: String((err as Error)?.message ?? err) });
+      throw err;
+    }
+  }
+
+  async function decide(id: string, step: DecideStep, out: { attemptId: string; content: string }) {
+    const rc = step.on.requestChanges;
+    const reviewed = state.outputs.get(rc.returnTo);
+    let d;
+    try {
+      d = parseDecision(out.content);
+    } catch (err) {
+      const reason = `${out.attemptId}: ${(err as Error).message}`;
+      state.decided.add(out.attemptId);
+      await emit("acceptance.refused", { attemptId: out.attemptId, problems: [reason] });
+      await emit("run.needs-operator", { reason });
+      state.terminal = { status: "needs-operator", reason };
+      return;
+    }
+
+    if (d.decision === "requestChanges") {
+      const used = state.revisions.get(id) ?? 0;
+      if (used >= rc.maxRevisions) {
+        state.decided.add(out.attemptId);
+        const reason = `revision limit (${rc.maxRevisions}) reached with findings unresolved`;
+        await emit("review.decided", {
+          attemptId: out.attemptId,
+          decision: d.decision,
+          findings: d.findings,
+          reviewed: reviewed?.attemptId,
+        });
+        await emit("run.needs-operator", { reason, findings: d.findings });
+        state.terminal = { status: rc.onLimit, reason };
+        return;
+      }
+      const include: Record<string, string> = {};
+      for (const name of rc.include) {
+        if (name === `${id}.findings`) include[`revision:${name}`] = d.findings.map((f) => `- ${f}`).join("\n");
+        else if (name.endsWith(".output")) {
+          const o = state.outputs.get(name.slice(0, -".output".length));
+          if (o) include[`revision:${name}`] = o.content;
+        }
+      }
+      const ev = {
+        attemptId: out.attemptId,
+        decision: d.decision,
+        findings: d.findings,
+        reviewed: reviewed?.attemptId,
+        include,
+      };
+      await emit("review.decided", ev);
+      applyRequestChanges(state, id, step, ev.attemptId, include);
+      return;
+    }
+
+    // accept: the host verifies traceability before recording acceptance.
+    state.decided.add(out.attemptId);
+    const draft = reviewed?.content ?? "";
+    const problems = checkClaims(draft, d.claims, sources);
+    if (problems.length) {
+      await emit("acceptance.refused", { attemptId: out.attemptId, reviewed: reviewed?.attemptId, problems });
+      const reason = `acceptance refused: ${problems.join("; ")}`;
+      await emit("run.needs-operator", { reason });
+      state.terminal = { status: "needs-operator", reason };
+      return;
+    }
+    await emit("review.decided", {
+      attemptId: out.attemptId,
+      decision: "accept",
+      findings: d.findings,
+      reviewed: reviewed?.attemptId,
+    });
+    await exportAccepted(step, out.attemptId, reviewed!, d.claims);
+    state.terminal = { status: "accepted" };
+  }
+
+  async function exportAccepted(
+    step: DecideStep,
+    acceptanceId: string,
+    reviewed: { attemptId: string; content: string },
+    claims: Claim[],
+  ) {
+    const exported: Record<string, string> = {};
+    for (const [file, ref] of Object.entries(step.on.accept.export)) {
+      let body: string;
+      if (ref.endsWith(".claims")) {
+        body = JSON.stringify(
+          {
+            draftAttempt: reviewed.attemptId,
+            sources: Object.fromEntries(Object.entries(sources).map(([k, v]) => [k, sha256(v)])),
+            claims,
+          },
+          null,
+          2,
+        ) + "\n";
+      } else {
+        body = state.outputs.get(ref.slice(0, -".output".length))!.content;
+      }
+      await writeAtomic(join(runDir, file), body);
+      exported[file] = sha256(body);
+    }
+    await writeAtomic(join(runDir, "brief.md"), inputs.brief);
+    const acceptance = state.attempts.get(acceptanceId)!;
+    const receipt = {
+      runId,
+      workflow: wf.name,
+      status: "accepted",
+      startedAt,
+      acceptedAt: new Date().toISOString(),
+      executor: opts.executor.name,
+      brief: { path: "brief.md", sha256: sha256(inputs.brief) },
+      accepted: { artifact: "draft.md", attemptId: reviewed.attemptId, sha256: sha256(reviewed.content) },
+      acceptance: {
+        attemptId: acceptanceId,
+        familiar: acceptance.familiar,
+        reviewed: reviewed.attemptId,
+        rubricSha256: sha256(inputs.rubric),
+      },
+      exports: exported,
+      bindings: opts.bindings,
+      attempts: [...state.attempts.values()],
+    };
+    // run.accepted is the commit point. If the process dies before it is
+    // journaled, resume re-validates the same decision and rewrites the
+    // exports, so a stale receipt on disk is never the record of acceptance.
+    await writeAtomic(join(runDir, "receipt.json"), JSON.stringify(receipt, null, 2) + "\n");
+    await emit("run.accepted", {
+      acceptance: acceptanceId,
+      draftAttempt: reviewed.attemptId,
+      draftSha256: receipt.accepted.sha256,
+    });
+  }
+}
+
+async function writeAtomic(path: string, body: string) {
+  const tmp = `${path}.${process.pid}.tmp`;
+  await writeFile(tmp, body);
+  await rename(tmp, path);
+}
+
+/** Parse the journal. A torn final line (killed mid-append) is dropped; corruption elsewhere is fatal. */
+export function parseJournal(text: string): Event[] {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const out: Event[] = [];
+  lines.forEach((line, i) => {
+    try {
+      out.push(JSON.parse(line) as Event);
+    } catch (err) {
+      if (i === lines.length - 1 && !text.endsWith("\n")) return;
+      throw new Error(`journal line ${i + 1} is corrupt: ${(err as Error).message}`);
+    }
+  });
+  return out;
+}
+
+function applyRequestChanges(
+  state: State,
+  id: string,
+  step: DecideStep,
+  attemptId: string,
+  include: Record<string, string>,
+) {
+  const rc = step.on.requestChanges;
+  state.decided.add(attemptId);
+  state.revisions.set(id, (state.revisions.get(id) ?? 0) + 1);
+  state.outputs.delete(rc.returnTo);
+  state.outputs.delete(rc.then);
+  state.extra.set(rc.returnTo, include);
+}
+
+/** Rebuild in-memory state from a run's journal. */
+async function replay(events: Event[], state: State, runDir: string, wf: Workflow) {
+  const stepOf = new Map<string, string>();
+  for (const ev of events) {
+    switch (ev.type) {
+      case "attempt.dispatched": {
+        const step = ev.step as string;
+        const attemptId = ev.attemptId as string;
+        stepOf.set(attemptId, step);
+        state.attemptCounts.set(step, (state.attemptCounts.get(step) ?? 0) + 1);
+        state.attempts.set(attemptId, {
+          attemptId,
+          step,
+          familiar: ev.familiar as string,
+          read: ev.read as Record<string, string>,
+          status: "dispatched",
+        });
+        break;
+      }
+      case "attempt.completed": {
+        const attemptId = ev.attemptId as string;
+        const rec = state.attempts.get(attemptId)!;
+        rec.status = "completed";
+        rec.outputDigest = ev.outputDigest as string;
+        const content = await readFile(join(runDir, "attempts", `${attemptId}.out`), "utf8");
+        if (sha256(content) !== rec.outputDigest) {
+          throw new Error(`${attemptId}: stored output does not match its journaled digest`);
+        }
+        state.outputs.set(stepOf.get(attemptId)!, { attemptId, content });
+        break;
+      }
+      case "attempt.failed":
+        state.attempts.get(ev.attemptId as string)!.status = "failed";
+        break;
+      case "attempt.abandoned":
+        state.attempts.get(ev.attemptId as string)!.status = "abandoned";
+        break;
+      case "review.decided": {
+        const attemptId = ev.attemptId as string;
+        // An accept is only final once run.accepted is journaled; until then
+        // resume re-validates and re-exports it.
+        if (ev.decision === "accept") break;
+        if (ev.decision === "requestChanges" && ev.include) {
+          const id = stepOf.get(attemptId)!;
+          const step = wf.steps[id];
+          if (!isDecideStep(step)) throw new Error(`${attemptId}: decision journaled for a produce step`);
+          applyRequestChanges(state, id, step, attemptId, ev.include as Record<string, string>);
+        } else {
+          state.decided.add(attemptId);
+        }
+        break;
+      }
+      case "acceptance.refused":
+        state.decided.add(ev.attemptId as string);
+        break;
+      case "run.accepted":
+        state.decided.add(ev.acceptance as string);
+        state.terminal = { status: "accepted" };
+        break;
+      case "run.needs-operator":
+        state.terminal = { status: "needs-operator", reason: ev.reason as string };
+        break;
+      case "run.cancelled":
+        state.terminal = { status: "cancelled", reason: ev.reason as string };
+        break;
+      case "run.interrupted":
+        state.terminal = { status: "interrupted", reason: ev.reason as string };
+        break;
+      case "run.resumed":
+        state.terminal = undefined;
+        break;
+    }
+  }
+}
+
+function result(
+  runId: string,
+  runDir: string,
+  status: RunStatus,
+  state: State,
+  reason?: string,
+): RunResult {
+  return { runId, runDir, status, reason, attempts: [...state.attempts.values()] };
+}

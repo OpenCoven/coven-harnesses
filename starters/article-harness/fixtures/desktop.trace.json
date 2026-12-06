@@ -1,0 +1,40 @@
+{
+  "description": "Recorded trace for the desktop audience. Charm's first draft overclaims 'any device'; Sage's source check shows mobile is planned; Nova requests one revision and accepts the second draft.",
+  "steps": {
+    "checkSources": [
+      {
+        "delayMs": 40,
+        "output": "## Shipped (desktop-release)\n- \"Draft recovery is available in the desktop app for macOS and Windows starting with version 2.4.\"\n- \"To recover a draft on desktop, reopen the editor and choose Recover draft.\"\n- \"Recovered drafts include every change saved in the last 30 days.\"\n\n## Planned (mobile-roadmap)\n- \"Draft recovery for the iOS and Android apps is planned and not yet available.\"\n- \"We will announce mobile draft recovery in the release notes when it ships.\"\n\n## Watch for\n- Any claim that recovery works on every device or on phones is unsupported.\n"
+      }
+    ],
+    "draft": [
+      { "delayMs": 40, "outputFile": "fixtures/copy/desktop-draft-1.md" },
+      { "outputFile": "fixtures/copy/desktop-draft-2.md" }
+    ],
+    "review": [
+      {
+        "output": {
+          "decision": "requestChanges",
+          "findings": [
+            "Rubric 5: \"Recover your draft on any device.\" describes a planned feature as available. mobile-roadmap says \"Draft recovery for the iOS and Android apps is planned and not yet available.\" Limit the claim to desktop and say mobile is planned.",
+            "Rubric 1: the recovery instruction should read as a desktop instruction so the reader knows where it applies."
+          ],
+          "claims": []
+        }
+      },
+      {
+        "output": {
+          "decision": "accept",
+          "findings": [],
+          "claims": [
+            { "text": "Draft recovery is available in the desktop app for macOS and Windows starting with version 2.4.", "sourceId": "desktop-release", "quote": "Draft recovery is available in the desktop app for macOS and Windows starting with version 2.4." },
+            { "text": "On desktop, reopen the editor and choose Recover draft.", "sourceId": "desktop-release", "quote": "To recover a draft on desktop, reopen the editor and choose Recover draft." },
+            { "text": "Recovered drafts include every change saved in the last 30 days.", "sourceId": "desktop-release", "quote": "Recovered drafts include every change saved in the last 30 days." },
+            { "text": "Draft recovery for the iOS and Android apps is planned and not yet available.", "sourceId": "mobile-roadmap", "quote": "Draft recovery for the iOS and Android apps is planned and not yet available." },
+            { "text": "We will announce mobile draft recovery in the release notes when it ships.", "sourceId": "mobile-roadmap", "quote": "We will announce mobile draft recovery in the release notes when it ships." }
+          ]
+        }
+      }
+    ]
+  }
+}
