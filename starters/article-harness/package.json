@@ -13,6 +13,11 @@
     "demo": "node src/cli.ts run --executor scripted",
     "start": "node src/cli.ts run --executor coven",
     "show": "node src/cli.ts show",
-    "test": "node --test \"tests/*.test.ts\""
+    "test": "node --test \"tests/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
   }
 }
