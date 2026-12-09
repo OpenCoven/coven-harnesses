@@ -418,6 +418,7 @@ async function workOn(
 
     const assignment: Assignment = {
       runId,
+      workflow: wf.name,
       workId: id,
       attemptId,
       attempt: n,

@@ -25,16 +25,41 @@ export function defaultRosterPath(): string {
   return join(home, "familiars.toml");
 }
 
+/** Drop a trailing `# comment`, unless the `#` is inside a string. */
+function stripComment(line: string): string {
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === "\\" && quote === '"') i++;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "#") return line.slice(0, i);
+  }
+  return line;
+}
+
+const ESCAPES: Record<string, string> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\" };
+
+/** Decode the escapes of a TOML basic ("double-quoted") string. */
+function unescapeBasic(text: string): string {
+  return text.replace(/\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)/g, (whole, e: string) =>
+    e.length > 1 ? String.fromCodePoint(parseInt(e.slice(1), 16)) : (ESCAPES[e] ?? whole),
+  );
+}
+
 /**
- * Read `[[familiar]]` entries from familiars.toml. Only flat
- * `key = "string"` pairs are needed, so this avoids a TOML dependency.
+ * Read `[[familiar]]` entries from familiars.toml. Only flat `key = "string"`
+ * pairs are needed, so this avoids a TOML dependency. It reads basic and
+ * literal ('single-quoted') strings and ignores comments; other value types
+ * are skipped.
  */
 export function parseRoster(toml: string): RosterFamiliar[] {
   const out: RosterFamiliar[] = [];
   let current: Record<string, string> | null = null;
   for (const raw of toml.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === "[[familiar]]") {
+    const line = stripComment(raw).trim();
+    if (/^\[\[\s*familiar\s*\]\]$/.test(line)) {
       current = {};
       out.push(current as unknown as RosterFamiliar);
       continue;
@@ -43,8 +68,8 @@ export function parseRoster(toml: string): RosterFamiliar[] {
       current = null;
       continue;
     }
-    const m = /^([A-Za-z_][\w-]*)\s*=\s*"((?:[^"\\]|\\.)*)"/.exec(line);
-    if (current && m) current[m[1]] = m[2];
+    const m = /^([A-Za-z_][\w-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')$/.exec(line);
+    if (current && m) current[m[1]] = m[2] !== undefined ? unescapeBasic(m[2]) : m[3];
   }
   return out
     .map((f) => f as unknown as Record<string, string>)

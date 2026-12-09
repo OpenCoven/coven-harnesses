@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import workflow from "../src/workflow.ts";
 import { parseRoster, preview } from "../src/host/bindings.ts";
-import { CovenExecutor, ScriptedExecutor, buildPrompt, extractResult } from "../src/host/executors.ts";
+import { CovenExecutor, MAX_PROMPT_BYTES, ScriptedExecutor, buildPrompt, extractResult } from "../src/host/executors.ts";
 import type { Trace } from "../src/host/executors.ts";
 import { parseJournal, runWorkflow } from "../src/host/runner.ts";
 import type { Workflow } from "../src/host/types.ts";
@@ -387,6 +387,7 @@ test("pipelined scheduling: a step starts when its own reads are ready, not when
 test("coven executor: prompt carries the contract and stream-json results are parsed", () => {
   const prompt = buildPrompt({
     runId: "run-x",
+    workflow: "article-harness",
     workId: "review",
     attemptId: "review.a1",
     attempt: 1,
@@ -431,6 +432,7 @@ process.stdout.write(line.subarray(0, cut), () => setTimeout(() => process.stdou
   const out = await exec.execute(
     {
       runId: "run-x",
+      workflow: "article-harness",
       workId: "draft",
       attemptId: "draft.a1",
       attempt: 1,
@@ -449,6 +451,7 @@ process.stdout.write(line.subarray(0, cut), () => setTimeout(() => process.stdou
   const argv = JSON.parse(await readFile(join(dir, "argv.json"), "utf8")) as string[];
   assert.deepEqual(argv.slice(0, 7), ["run", "claude", "--familiar", "charm", "--permission", "read-only", "--stream-json"]);
   assert.ok(argv.includes("--archive"));
+  assert.equal(argv[argv.indexOf("--labels") + 1], "harness:article-harness,run:run-x,attempt:draft.a1");
   assert.match(argv.at(-1)!, /## Input: brief/);
 });
 
@@ -738,4 +741,48 @@ test("a crash before run.accepted leaves nothing that looks accepted, and resume
   assert.equal((await events(first.runDir)).filter((e) => e.type === "run.accepted").length, 1);
   assert.equal(JSON.parse(await readFile(join(first.runDir, "receipt.json"), "utf8")).accepted.attemptId, "draft.a2");
   assert.equal(await exists(join(first.runDir, ".staged")), false);
+});
+
+test("coven executor: a prompt too large for one argument is refused before coven is started", async () => {
+  const exec = new CovenExecutor({ harness: "claude", cwd: tmpdir(), bin: join(tmpdir(), "no-such-coven-binary") });
+  await assert.rejects(
+    exec.execute(
+      {
+        runId: "run-x",
+        workflow: "article-harness",
+        workId: "draft",
+        attemptId: "draft.a1",
+        attempt: 1,
+        step: "draft",
+        capability: "editorial-writing",
+        familiar: "charm",
+        kind: "produce",
+        instruction: "Write.",
+        inputs: { "source:big": "x".repeat(MAX_PROMPT_BYTES) },
+        allowedEffects: [],
+      },
+      new AbortController().signal,
+    ),
+    /draft\.a1: the prompt is \d+ bytes, over the 120000-byte limit/,
+  );
+});
+
+test("the roster parser reads comments, single-quoted strings and escapes the way TOML means them", () => {
+  const roster = parseRoster(`
+[[familiar]]   # the orchestrator
+id = "nova" # bound to coordination
+display_name = "No\\"va"
+role = "Queen # Orchestrator"
+
+[[ familiar ]]
+id = 'sage'
+display_name = 'C:\\sage'
+
+[settings]
+id = "not-a-familiar"
+`);
+  assert.deepEqual(roster, [
+    { id: "nova", displayName: 'No"va', role: "Queen # Orchestrator" },
+    { id: "sage", displayName: "C:\\sage", role: undefined },
+  ]);
 });

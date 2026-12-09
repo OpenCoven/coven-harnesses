@@ -67,6 +67,8 @@ export interface Decision {
 /** What the host hands to an executor for one attempt. */
 export interface Assignment {
   runId: string;
+  /** The workflow's name, e.g. for labelling the session an executor starts. */
+  workflow: string;
   workId: string;
   attemptId: string;
   /** 1-based attempt number for this step within the run. */

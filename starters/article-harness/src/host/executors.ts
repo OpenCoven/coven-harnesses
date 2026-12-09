@@ -113,6 +113,13 @@ export function buildPrompt(a: Assignment): string {
   return parts.join("\n");
 }
 
+/**
+ * `coven run` takes the whole prompt as one argument, and Linux caps a single
+ * argument at 128 KiB. Past this size the executor refuses the attempt with a
+ * message that says why, rather than letting the spawn fail with E2BIG.
+ */
+export const MAX_PROMPT_BYTES = 120_000;
+
 export interface CovenExecutorOptions {
   harness: string;
   cwd: string;
@@ -130,6 +137,16 @@ export class CovenExecutor implements Executor {
   }
 
   execute(a: Assignment, signal: AbortSignal): Promise<string> {
+    const prompt = buildPrompt(a);
+    const bytes = Buffer.byteLength(prompt);
+    if (bytes > MAX_PROMPT_BYTES) {
+      return Promise.reject(
+        new Error(
+          `${a.attemptId}: the prompt is ${bytes} bytes, over the ${MAX_PROMPT_BYTES}-byte limit for one coven run argument. ` +
+            "Trim the brief or the sources.",
+        ),
+      );
+    }
     const args = [
       "run",
       this.opts.harness,
@@ -142,8 +159,9 @@ export class CovenExecutor implements Executor {
       "--title",
       `${a.runId} ${a.attemptId}`,
       "--labels",
-      `harness:article,run:${a.runId},attempt:${a.attemptId}`,
-      buildPrompt(a),
+      // Labels are comma-separated, so the workflow name is reduced to label-safe characters.
+      `harness:${a.workflow.replace(/[^\w.-]+/g, "-")},run:${a.runId},attempt:${a.attemptId}`,
+      prompt,
     ];
     return new Promise((resolve, reject) => {
       const child = spawn(this.opts.bin ?? "coven", args, {
