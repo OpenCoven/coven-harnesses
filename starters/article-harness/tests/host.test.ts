@@ -2,11 +2,12 @@
 // parallel starts, bounded revisions, refused acceptance, recovery and cancel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { access, appendFile, readFile, writeFile } from "node:fs/promises";
+import { access, appendFile, chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import workflow from "../src/workflow.ts";
 import { parseRoster, preview } from "../src/host/bindings.ts";
-import { ScriptedExecutor, buildPrompt, extractResult } from "../src/host/executors.ts";
+import { CovenExecutor, ScriptedExecutor, buildPrompt, extractResult } from "../src/host/executors.ts";
 import type { Trace } from "../src/host/executors.ts";
 import { parseJournal, runWorkflow } from "../src/host/runner.ts";
 import type { Workflow } from "../src/host/types.ts";
@@ -405,4 +406,47 @@ test("coven executor: prompt carries the contract and stream-json results are pa
   ].join("\n");
   assert.equal(extractResult(jsonl), "hello");
   assert.equal(extractResult('{"type":"result","is_error":true,"error":"boom"}'), null);
+});
+
+test("coven executor: a character split across stdout chunks arrives whole", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "article-harness-bin-"));
+  const bin = join(dir, "fake-coven.mjs");
+  const text = "it’s “quoted” — fine";
+  // Stands in for `coven run`: records its arguments, then writes the result
+  // line in two chunks that split the first three-byte character.
+  await writeFile(
+    bin,
+    `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(join(dir, "argv.json"))}, JSON.stringify(process.argv.slice(2)));
+const line = Buffer.from(JSON.stringify({ type: "result", is_error: false, result: ${JSON.stringify(text)} }) + "\\n");
+const cut = line.indexOf(0xe2) + 1;
+process.stdout.write(line.subarray(0, cut), () => setTimeout(() => process.stdout.write(line.subarray(cut)), 50));
+`,
+  );
+  await chmod(bin, 0o755);
+
+  const exec = new CovenExecutor({ harness: "claude", cwd: dir, bin });
+  const out = await exec.execute(
+    {
+      runId: "run-x",
+      workId: "draft",
+      attemptId: "draft.a1",
+      attempt: 1,
+      step: "draft",
+      capability: "editorial-writing",
+      familiar: "charm",
+      kind: "produce",
+      instruction: "Write.",
+      inputs: { brief: "Audience: x" },
+      allowedEffects: ["read the supplied inputs"],
+    },
+    new AbortController().signal,
+  );
+  assert.equal(out, text);
+
+  const argv = JSON.parse(await readFile(join(dir, "argv.json"), "utf8")) as string[];
+  assert.deepEqual(argv.slice(0, 7), ["run", "claude", "--familiar", "charm", "--permission", "read-only", "--stream-json"]);
+  assert.ok(argv.includes("--archive"));
+  assert.match(argv.at(-1)!, /## Input: brief/);
 });

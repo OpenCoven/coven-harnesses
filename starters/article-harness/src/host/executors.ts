@@ -153,8 +153,12 @@ export class CovenExecutor implements Executor {
       });
       let stdout = "";
       let stderr = "";
-      child.stdout.on("data", (b) => (stdout += b));
-      child.stderr.on("data", (b) => (stderr += b));
+      // Decode as a stream: a character split across two chunks must not be
+      // decoded half at a time.
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => (stdout += chunk));
+      child.stderr.on("data", (chunk: string) => (stderr += chunk));
       child.on("error", reject);
       child.on("close", (code) => {
         const text = extractResult(stdout);
