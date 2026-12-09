@@ -10,7 +10,7 @@ import { appendFile, copyFile, mkdir, readFile, rename, truncate, writeFile } fr
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { checkClaims, parseDecision, sha256, workflowDigest } from "./validate.ts";
-import { planWaves } from "./bindings.ts";
+import { planWaves, reviewedExport, validateWorkflow } from "./bindings.ts";
 import { isDecideStep } from "./types.ts";
 import type {
   Assignment,
@@ -76,6 +76,8 @@ function emptyState(): State {
 export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
   const wf = opts.workflow;
   planWaves(wf); // refuse a workflow whose reads can never be satisfied
+  const wiring = validateWorkflow(wf);
+  if (wiring.length) throw new Error(`workflow cannot run: ${wiring.join(" ")}`);
   const runsDir = opts.runsDir ?? join(opts.root, "runs");
   const runId = opts.resume ?? opts.runId ?? newRunId();
   const runDir = join(runsDir, runId);
@@ -377,7 +379,7 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
         include,
       };
       await emit("review.decided", ev);
-      applyRequestChanges(state, id, step, ev.attemptId, include);
+      applyRequestChanges(state, wf, id, step, ev.attemptId, include);
       return;
     }
 
@@ -437,7 +439,7 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
       acceptedAt: new Date().toISOString(),
       executor: opts.executor.name,
       brief: { path: "brief.md", sha256: sha256(inputs.brief) },
-      accepted: { artifact: "draft.md", attemptId: reviewed.attemptId, sha256: sha256(reviewed.content) },
+      accepted: { artifact: reviewedExport(step), attemptId: reviewed.attemptId, sha256: sha256(reviewed.content) },
       acceptance: {
         attemptId: acceptanceId,
         familiar: acceptance.familiar,
@@ -509,8 +511,31 @@ async function repairTail(journal: string, text: string): Promise<string | undef
   return undefined;
 }
 
+/** Every step that reads `from`'s output, directly or through other steps. */
+function dependentsOf(wf: Workflow, from: string): string[] {
+  const found = new Set<string>();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [id, step] of Object.entries(wf.steps)) {
+      if (id === from || found.has(id)) continue;
+      const readsStale = step.reads.some((r) => {
+        if (!r.endsWith(".output")) return false;
+        const producer = r.slice(0, -".output".length);
+        return producer === from || found.has(producer);
+      });
+      if (readsStale) {
+        found.add(id);
+        grew = true;
+      }
+    }
+  }
+  return [...found];
+}
+
 function applyRequestChanges(
   state: State,
+  wf: Workflow,
   id: string,
   step: DecideStep,
   attemptId: string,
@@ -519,8 +544,9 @@ function applyRequestChanges(
   const rc = step.on.requestChanges;
   state.decided.add(attemptId);
   state.revisions.set(id, (state.revisions.get(id) ?? 0) + 1);
-  state.outputs.delete(rc.returnTo);
-  state.outputs.delete(rc.then);
+  // The returned step runs again, and so does everything built on its old
+  // output. Leaving any of that in place would hand stale work to the review.
+  for (const stale of [rc.returnTo, rc.then, ...dependentsOf(wf, rc.returnTo)]) state.outputs.delete(stale);
   state.extra.set(rc.returnTo, include);
 }
 
@@ -570,7 +596,7 @@ async function replay(events: Event[], state: State, runDir: string, wf: Workflo
           const id = stepOf.get(attemptId)!;
           const step = wf.steps[id];
           if (!isDecideStep(step)) throw new Error(`${attemptId}: decision journaled for a produce step`);
-          applyRequestChanges(state, id, step, attemptId, ev.include as Record<string, string>);
+          applyRequestChanges(state, wf, id, step, attemptId, ev.include as Record<string, string>);
         } else {
           state.decided.add(attemptId);
         }

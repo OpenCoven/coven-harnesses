@@ -450,3 +450,94 @@ process.stdout.write(line.subarray(0, cut), () => setTimeout(() => process.stdou
   assert.ok(argv.includes("--archive"));
   assert.match(argv.at(-1)!, /## Input: brief/);
 });
+
+// ---- decide-step wiring ---------------------------------------------------
+
+test("preview names a decide step that is wired wrongly, and the runner refuses it before any work", async () => {
+  const roster = parseRoster(ROSTER);
+  const review = workflow.steps.review;
+  const wire = (over: { export?: Record<string, string>; reads?: string[]; include?: string[]; returnTo?: string }): Workflow => ({
+    ...workflow,
+    steps: {
+      ...workflow.steps,
+      review: {
+        ...review,
+        reads: over.reads ?? review.reads,
+        on: {
+          accept: { export: over.export ?? review.on.accept.export },
+          requestChanges: {
+            ...review.on.requestChanges,
+            include: over.include ?? review.on.requestChanges.include,
+            returnTo: over.returnTo ?? review.on.requestChanges.returnTo,
+          },
+        },
+      },
+    },
+  });
+  const problemsOf = (wf: Workflow) => preview(wf, roster, { capabilities: BINDINGS }).problems.join("\n");
+  const good = { "draft.md": "draft.output", "claims.json": "review.claims" };
+
+  assert.equal(problemsOf(wire({})), "");
+  assert.match(problemsOf(wire({ export: { ...good, "notes.md": "checkSources" } })), /export "notes.md" refers to "checkSources"/);
+  assert.match(problemsOf(wire({ export: { ...good, "../notes.md": "checkSources.output" } })), /export name "..\/notes.md"/);
+  assert.match(problemsOf(wire({ export: { ...good, "receipt.json": "checkSources.output" } })), /export name "receipt.json"/);
+  assert.match(problemsOf(wire({ export: { "claims.json": "review.claims" } })), /exactly one export must carry "draft.output"/);
+  assert.match(problemsOf(wire({ reads: ["brief", "rubric", "checkSources.output"] })), /does not read "draft.output"/);
+  assert.match(problemsOf(wire({ reads: ["brief", "draft.output"], export: { ...good, "notes.md": "checkSources.output" } })), /exports "checkSources.output" without reading it/);
+  assert.match(problemsOf(wire({ include: ["draft.output", "review.finding"] })), /include "review.finding"/);
+  assert.match(problemsOf(wire({ returnTo: "rewrite" })), /returnTo "rewrite" is not a step/);
+
+  const root = await scratchRoot();
+  await assert.rejects(
+    runWorkflow({
+      root,
+      workflow: wire({ export: { ...good, "notes.md": "checkSources" } }),
+      bindings: BINDINGS,
+      executor: await scripted("desktop", root),
+    }),
+    /workflow cannot run: review: export "notes.md" refers to "checkSources"/,
+  );
+  assert.equal(await exists(join(root, "runs")), false);
+});
+
+test("a revision re-runs every step that read the old draft, and the receipt names the exported draft", async () => {
+  const root = await scratchRoot();
+  const line = "To recover a draft on desktop, reopen the editor and choose Recover draft.";
+  const wf: Workflow = {
+    ...workflow,
+    steps: {
+      draft: { capability: "editorial-writing", reads: ["brief"], produce: "draft" },
+      polish: { capability: "editorial-writing", reads: ["draft.output"], produce: "polish" },
+      review: {
+        capability: "coordination",
+        reads: ["draft.output", "polish.output"],
+        decide: "decide",
+        on: {
+          accept: { export: { "note.md": "draft.output", "polished.md": "polish.output", "claims.json": "review.claims" } },
+          requestChanges: { returnTo: "draft", include: ["review.findings"], then: "review", maxRevisions: 1, onLimit: "needs-operator" },
+        },
+      },
+    },
+  };
+  const trace: Trace = {
+    steps: {
+      draft: [{ output: "Recover your draft on any device." }, { output: line }],
+      polish: [{ output: "polished: any device" }, { output: `polished: ${line}` }],
+      review: [
+        { output: { decision: "requestChanges", findings: ["Mobile recovery is only planned."], claims: [] } },
+        { output: { decision: "accept", findings: [], claims: [{ text: line, sourceId: "desktop-release", quote: line }] } },
+      ],
+    },
+  };
+  const exec = new ScriptedExecutor(trace, root);
+  const res = await runWorkflow({ root, workflow: wf, bindings: BINDINGS, executor: exec });
+  assert.equal(res.status, "accepted");
+  assert.deepEqual(
+    exec.calls.map((c) => c.attemptId),
+    ["draft.a1", "polish.a1", "review.a1", "draft.a2", "polish.a2", "review.a2"],
+  );
+  assert.equal(await readFile(join(res.runDir, "polished.md"), "utf8"), `polished: ${line}`);
+  const receipt = JSON.parse(await readFile(join(res.runDir, "receipt.json"), "utf8"));
+  assert.equal(receipt.accepted.artifact, "note.md");
+  assert.equal(receipt.accepted.attemptId, "draft.a2");
+});

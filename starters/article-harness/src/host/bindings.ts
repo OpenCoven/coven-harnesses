@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isDecideStep } from "./types.ts";
-import type { Workflow } from "./types.ts";
+import type { DecideStep, Workflow } from "./types.ts";
 
 export interface RosterFamiliar {
   id: string;
@@ -108,6 +108,65 @@ export function planWaves(wf: Workflow): string[][] {
   return waves;
 }
 
+/** Files the host writes into a run folder itself. An export may not take one of these names. */
+const HOST_FILES = new Set(["receipt.json", "brief.md", "events.jsonl", "run.lock"]);
+
+/** The export that carries the work a decide step accepts: its file name. */
+export function reviewedExport(step: DecideStep): string | undefined {
+  const ref = `${step.on.requestChanges.returnTo}.output`;
+  return Object.entries(step.on.accept.export).find(([, r]) => r === ref)?.[0];
+}
+
+/**
+ * Check how each decide step is wired, and return what is wrong with it.
+ * Builders edit src/workflow.ts and leave the host alone, so a mistake has to
+ * be named before any work starts rather than thrown from the middle of an
+ * acceptance.
+ */
+export function validateWorkflow(wf: Workflow): string[] {
+  const problems: string[] = [];
+  const isStepOutput = (ref: string) =>
+    ref.endsWith(".output") && Object.hasOwn(wf.steps, ref.slice(0, -".output".length));
+
+  for (const [id, step] of Object.entries(wf.steps)) {
+    if (!isDecideStep(step)) continue;
+    const rc = step.on.requestChanges;
+    const reviewed = `${rc.returnTo}.output`;
+
+    if (!Object.hasOwn(wf.steps, rc.returnTo)) {
+      problems.push(`${id}: returnTo "${rc.returnTo}" is not a step.`);
+    } else if (!step.reads.includes(reviewed)) {
+      problems.push(`${id}: returnTo is "${rc.returnTo}", but ${id} does not read "${reviewed}", so it would decide on work it never saw.`);
+    }
+    if (!Object.hasOwn(wf.steps, rc.then)) problems.push(`${id}: then "${rc.then}" is not a step.`);
+
+    for (const ref of rc.include) {
+      if (!isStepOutput(ref) && ref !== `${id}.findings`) {
+        problems.push(`${id}: include "${ref}" is not a step output or "${id}.findings".`);
+      }
+    }
+
+    const exports = Object.entries(step.on.accept.export);
+    for (const [file, ref] of exports) {
+      if (!/^[A-Za-z0-9][\w.-]*$/.test(file) || HOST_FILES.has(file)) {
+        problems.push(`${id}: export name "${file}" must be a plain file name that the host does not write itself.`);
+      }
+      if (ref === `${id}.claims`) continue;
+      if (!isStepOutput(ref)) {
+        problems.push(`${id}: export "${file}" refers to "${ref}", which is not a step output or "${id}.claims".`);
+      } else if (!step.reads.includes(ref)) {
+        // Only what the decide step read is certain to exist, and to be what it accepted.
+        problems.push(`${id}: exports "${ref}" without reading it. Add it to the step's reads.`);
+      }
+    }
+    const carriers = exports.filter(([, ref]) => ref === reviewed).length;
+    if (carriers !== 1) {
+      problems.push(`${id}: exactly one export must carry "${reviewed}", the work this step accepts (found ${carriers}).`);
+    }
+  }
+  return problems;
+}
+
 export function preview(
   wf: Workflow,
   roster: RosterFamiliar[] | null,
@@ -143,13 +202,7 @@ export function preview(
     bindings[cap] = { familiar: id, displayName: fam?.displayName, role: fam?.role };
   }
 
-  for (const [id, step] of Object.entries(wf.steps)) {
-    if (isDecideStep(step)) {
-      const rc = step.on.requestChanges;
-      if (!wf.steps[rc.returnTo]) problems.push(`${id}: returnTo "${rc.returnTo}" is not a step.`);
-      if (!wf.steps[rc.then]) problems.push(`${id}: then "${rc.then}" is not a step.`);
-    }
-  }
+  problems.push(...validateWorkflow(wf));
 
   let waves: string[][] = [];
   try {
