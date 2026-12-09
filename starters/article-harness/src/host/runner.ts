@@ -220,12 +220,12 @@ async function workOn(
       );
     }
     await replay(events, state, runDir, wf);
-    // More time reopens a run that ended on its deadline. Any other ending stands.
     if (state.terminal?.status === "accepted") {
       // The commit is journaled; a process that died while moving the exports is finished here.
       const accepted = events.findLast((e) => e.type === "run.accepted");
       if (accepted?.files) await promote(runDir, accepted.files as Record<string, string>);
     }
+    // More time reopens a run that ended on its deadline. Any other ending stands.
     const reopen = opts.extendDeadlineMs !== undefined && state.terminal?.cause === "deadline";
     if (state.terminal && state.terminal.status !== "interrupted" && !reopen) {
       return result(runId, runDir, state.terminal.status, state, state.terminal.reason);

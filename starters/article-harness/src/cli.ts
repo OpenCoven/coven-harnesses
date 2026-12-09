@@ -172,7 +172,7 @@ async function main(): Promise<number> {
   console.log(`\nRun folder: ${res.runDir}`);
   if (res.status === "accepted") console.log("Open draft.md, claims.json and receipt.json there.");
   if (res.status === "interrupted") console.log(`Resume with: node src/cli.ts run --resume ${res.runId}`);
-  if (res.reason === "run deadline exceeded") {
+  if (res.reason?.startsWith("run deadline exceeded")) {
     console.log(`Give it more time with: node src/cli.ts run --resume ${res.runId} --extend-deadline <minutes>`);
   }
   console.log(`Trace: node src/cli.ts show ${res.runId}`);
