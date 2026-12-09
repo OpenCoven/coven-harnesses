@@ -2,6 +2,7 @@
 // parallel starts, bounded revisions, refused acceptance, recovery and cancel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { access, appendFile, chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -540,4 +541,69 @@ test("a revision re-runs every step that read the old draft, and the receipt nam
   const receipt = JSON.parse(await readFile(join(res.runDir, "receipt.json"), "utf8"));
   assert.equal(receipt.accepted.artifact, "note.md");
   assert.equal(receipt.accepted.attemptId, "draft.a2");
+});
+
+// ---- one process per run --------------------------------------------------
+
+/** A run that died at its first review, ready to be resumed. */
+async function interruptedRun() {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  const killed: Trace = structuredClone(trace);
+  killed.steps.review = [{ fail: "killed" }];
+  const first = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(killed, root) });
+  assert.equal(first.status, "interrupted");
+  const finishing: Trace = structuredClone(trace);
+  finishing.steps.review = [{ fail: "unused" }, trace.steps.review[0], trace.steps.review[1]];
+  const resume = (over: Partial<Parameters<typeof runWorkflow>[0]> = {}) =>
+    runWorkflow({
+      root,
+      workflow,
+      bindings: BINDINGS,
+      executor: new ScriptedExecutor(finishing, root),
+      resume: first.runId,
+      ...over,
+    });
+  return { root, first, journal: join(first.runDir, "events.jsonl"), lock: join(first.runDir, "run.lock"), resume };
+}
+
+test("a run that another live process holds cannot be resumed", async () => {
+  const run = await interruptedRun();
+  assert.equal(await exists(run.lock), false, "a finished process leaves no lock behind");
+  const before = await readFile(run.journal, "utf8");
+
+  await writeFile(run.lock, JSON.stringify({ pid: process.pid }) + "\n");
+  await assert.rejects(run.resume(), new RegExp(`already being worked on by process ${process.pid}`));
+  assert.equal(await readFile(run.journal, "utf8"), before);
+  assert.equal(await exists(run.lock), true, "the holder's lock is left alone");
+});
+
+test("a lock left by a dead process is taken over, and the journal says so", async () => {
+  const run = await interruptedRun();
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+  await writeFile(run.lock, JSON.stringify({ pid: dead }) + "\n");
+
+  const resumed = await run.resume();
+  assert.equal(resumed.status, "accepted");
+  const takeover = (await events(run.first.runDir)).find((e) => e.type === "run.lock-taken-over");
+  assert.equal(takeover.stalePid, dead);
+  assert.equal(await exists(run.lock), false);
+});
+
+test("a run id names one run: it cannot be started twice, and it must be a plain name", async () => {
+  const root = await scratchRoot();
+  const start = (runId: string) =>
+    scripted("desktop", root).then((executor) => runWorkflow({ root, workflow, bindings: BINDINGS, executor, runId }));
+
+  assert.equal((await start("mine")).status, "accepted");
+  await assert.rejects(start("mine"), /mine: this run already exists/);
+  assert.equal((await events(join(root, "runs", "mine"))).filter((e) => e.type === "run.started").length, 1);
+
+  for (const bad of [".", "..", "a/b", ".hidden", ""]) {
+    await assert.rejects(start(bad), /invalid run id/, `"${bad}" should be refused`);
+  }
+  await assert.rejects(
+    runWorkflow({ root, workflow, bindings: BINDINGS, executor: await scripted("desktop", root), resume: "never-started" }),
+    /never-started: no such run/,
+  );
 });

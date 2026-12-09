@@ -20,7 +20,7 @@ import {
 } from "./host/bindings.ts";
 import type { RosterFamiliar } from "./host/bindings.ts";
 import { CovenExecutor, ScriptedExecutor } from "./host/executors.ts";
-import { parseJournal, readRunStart, runWorkflow } from "./host/runner.ts";
+import { assertRunId, parseJournal, readRunStart, runWorkflow } from "./host/runner.ts";
 import type { Executor } from "./host/types.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,8 +58,7 @@ async function tryRoster(path: string): Promise<RosterFamiliar[] | null> {
 }
 
 function runDirFor(id: string): string {
-  if (!/^[\w.-]+$/.test(id) || id.includes("..")) throw new Error(`invalid run id "${id}"`);
-  return join(values["runs-dir"]!, id);
+  return join(values["runs-dir"]!, assertRunId(id));
 }
 
 /**

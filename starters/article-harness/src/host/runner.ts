@@ -6,7 +6,7 @@
 // can be resumed by replaying its journal. In a full Coven deployment the
 // daemon ledger is the execution record of authority; this journal is the
 // starter's local, inspectable export.
-import { appendFile, copyFile, mkdir, readFile, rename, truncate, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { checkClaims, parseDecision, sha256, workflowDigest } from "./validate.ts";
@@ -73,14 +73,85 @@ function emptyState(): State {
   };
 }
 
+/** A run id is a plain folder name: it starts with a letter or digit, so "." and ".." are out. */
+export function assertRunId(id: string): string {
+  if (!/^[A-Za-z0-9][\w.-]*$/.test(id) || id.includes("..")) throw new Error(`invalid run id "${id}"`);
+  return id;
+}
+
 export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
   const wf = opts.workflow;
   planWaves(wf); // refuse a workflow whose reads can never be satisfied
   const wiring = validateWorkflow(wf);
   if (wiring.length) throw new Error(`workflow cannot run: ${wiring.join(" ")}`);
-  const runsDir = opts.runsDir ?? join(opts.root, "runs");
-  const runId = opts.resume ?? opts.runId ?? newRunId();
-  const runDir = join(runsDir, runId);
+  const runId = assertRunId(opts.resume ?? opts.runId ?? newRunId());
+  const runDir = join(opts.runsDir ?? join(opts.root, "runs"), runId);
+  if (!opts.resume) await mkdir(runDir, { recursive: true });
+
+  // One process works on a run at a time. Two would interleave their appends,
+  // reuse attempt ids, and could each record an acceptance.
+  const staleLock = await acquireLock(runDir, runId);
+  try {
+    return await workOn(opts, runId, runDir, staleLock);
+  } finally {
+    await rm(join(runDir, LOCK), { force: true });
+  }
+}
+
+const LOCK = "run.lock";
+
+/**
+ * Take the run's lock, or throw if a live process holds it. Returns the pid of
+ * a dead holder whose lock was taken over. The lock is advisory and local to
+ * one machine: it stops the ordinary mistake of resuming a run twice, not a
+ * deliberate race.
+ */
+async function acquireLock(runDir: string, runId: string): Promise<number | undefined> {
+  const path = join(runDir, LOCK);
+  const mine = JSON.stringify({ pid: process.pid, since: new Date().toISOString() }) + "\n";
+  let stale: number | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await writeFile(path, mine, { flag: "wx" });
+      return stale;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") throw new Error(`${runId}: no such run`);
+      if (code !== "EEXIST") throw err;
+    }
+    let holder = NaN;
+    try {
+      holder = Number(JSON.parse(await readFile(path, "utf8")).pid);
+    } catch {
+      // An unreadable lock has no owner to wait for.
+    }
+    if (Number.isInteger(holder) && isAlive(holder)) break;
+    stale = Number.isInteger(holder) ? holder : -1;
+    await rm(path, { force: true });
+  }
+  const holder = await readFile(path, "utf8").then((t) => JSON.parse(t).pid, () => "another process");
+  throw new Error(
+    `${runId}: already being worked on by process ${holder}. Wait for it to finish or stop it. ` +
+      `If that process has nothing to do with this run, delete ${path}.`,
+  );
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+async function workOn(
+  opts: RunOptions,
+  runId: string,
+  runDir: string,
+  staleLock: number | undefined,
+): Promise<RunResult> {
+  const wf = opts.workflow;
   const journal = join(runDir, "events.jsonl");
   const signal = opts.signal ?? new AbortController().signal;
   const paths = inputPaths(wf);
@@ -104,7 +175,6 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
   // cannot change the deadline of a run that already exists.
   let deadlineMs = wf.limits.deadlineMs;
   if (opts.resume) {
-    if (!/^[\w.-]+$/.test(runId) || runId.includes("..")) throw new Error(`invalid run id "${runId}"`);
     const journalText = await readFile(journal, "utf8");
     const events = parseJournal(journalText);
     const started = events.find((e) => e.type === "run.started");
@@ -144,6 +214,7 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
     }
     state.terminal = undefined;
     const droppedTail = await repairTail(journal, journalText);
+    if (staleLock !== undefined) await emit("run.lock-taken-over", { stalePid: staleLock });
     for (const a of state.attempts.values()) {
       if (a.status === "dispatched") {
         a.status = "abandoned";
@@ -158,6 +229,9 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
       ...(droppedTail === undefined ? {} : { droppedTail }),
     });
   } else {
+    if (await readFile(journal).then(() => true, () => false)) {
+      throw new Error(`${runId}: this run already exists. Resume it, or start a run under a new id.`);
+    }
     await mkdir(join(runDir, "inputs"), { recursive: true });
     await mkdir(join(runDir, "attempts"), { recursive: true });
     const digests: Record<string, string> = {};
