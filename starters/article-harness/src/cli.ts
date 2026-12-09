@@ -5,6 +5,7 @@
 //   node src/cli.ts run --executor scripted      # offline demo, recorded trace
 //   node src/cli.ts run --executor coven         # dispatch to your familiars
 //   node src/cli.ts run --resume <run-id>         # with the executor it started with
+//   node src/cli.ts run --resume <run-id> --extend-deadline <minutes>
 //   node src/cli.ts show <run-id>
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -33,6 +34,7 @@ const { values, positionals } = parseArgs({
     executor: { type: "string" },
     trace: { type: "string" },
     resume: { type: "string" },
+    "extend-deadline": { type: "string" },
     "runs-dir": { type: "string", default: join(ROOT, "runs") },
   },
 });
@@ -112,6 +114,15 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  // Arguments are checked before any run is looked up.
+  let extendDeadlineMs: number | undefined;
+  if (values["extend-deadline"] !== undefined) {
+    if (!values.resume) throw new Error("--extend-deadline only applies to --resume <run-id>");
+    const minutes = Number(values["extend-deadline"]);
+    if (!Number.isFinite(minutes) || minutes <= 0) throw new Error("--extend-deadline takes a number of minutes, e.g. --extend-deadline 20");
+    extendDeadlineMs = minutes * 60_000;
+  }
+
   const executorName = await executorNameFor(command);
   const rosterPath = rosterPathFor(executorName);
   const roster = await tryRoster(rosterPath);
@@ -152,6 +163,7 @@ async function main(): Promise<number> {
     executor,
     runsDir: values["runs-dir"],
     resume: values.resume,
+    extendDeadlineMs,
     signal: controller.signal,
   });
 
@@ -160,6 +172,9 @@ async function main(): Promise<number> {
   console.log(`\nRun folder: ${res.runDir}`);
   if (res.status === "accepted") console.log("Open draft.md, claims.json and receipt.json there.");
   if (res.status === "interrupted") console.log(`Resume with: node src/cli.ts run --resume ${res.runId}`);
+  if (res.reason === "run deadline exceeded") {
+    console.log(`Give it more time with: node src/cli.ts run --resume ${res.runId} --extend-deadline <minutes>`);
+  }
   console.log(`Trace: node src/cli.ts show ${res.runId}`);
   return res.status === "accepted" ? 0 : 2;
 }

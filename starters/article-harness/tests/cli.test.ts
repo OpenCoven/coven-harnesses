@@ -89,3 +89,14 @@ test("a live preview reads the operator's roster and refuses to start without on
   assert.equal(run.code, 1);
   assert.match(run.err, /No familiar roster found/);
 });
+
+test("--extend-deadline is an explicit choice about one existing run", async () => {
+  const box = await sandbox();
+  const fresh = cli(box, "run", "--extend-deadline", "5");
+  assert.equal(fresh.code, 1);
+  assert.match(fresh.err, /--extend-deadline only applies to --resume/);
+
+  const junk = cli(box, "run", "--resume", "run-x", "--extend-deadline", "soon");
+  assert.equal(junk.code, 1);
+  assert.match(junk.err, /--extend-deadline takes a number of minutes/);
+});

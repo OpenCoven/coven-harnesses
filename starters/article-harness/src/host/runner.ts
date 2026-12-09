@@ -34,6 +34,11 @@ export interface RunOptions {
   signal?: AbortSignal;
   /** Resume an existing run instead of starting a new one. */
   resume?: string;
+  /**
+   * Only with `resume`: the operator grants the run this much more time,
+   * counted from now. Without it a run past its deadline cannot be resumed.
+   */
+  extendDeadlineMs?: number;
   runId?: string;
 }
 
@@ -46,7 +51,7 @@ interface State {
   decided: Set<string>;
   revisions: Map<string, number>;
   extra: Map<string, Record<string, string>>;
-  terminal?: { status: RunStatus; reason?: string };
+  terminal?: { status: RunStatus; reason?: string; cause?: string };
 }
 
 const EFFECTS = ["read the supplied inputs", "return text to the host"];
@@ -84,6 +89,11 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
   planWaves(wf); // refuse a workflow whose reads can never be satisfied
   const wiring = validateWorkflow(wf);
   if (wiring.length) throw new Error(`workflow cannot run: ${wiring.join(" ")}`);
+  const extend = opts.extendDeadlineMs;
+  if (extend !== undefined) {
+    if (!opts.resume) throw new Error("extendDeadlineMs only applies to a resume");
+    if (!Number.isFinite(extend) || extend <= 0) throw new Error("extendDeadlineMs must be a positive number");
+  }
   const runId = assertRunId(opts.resume ?? opts.runId ?? newRunId());
   const runDir = join(opts.runsDir ?? join(opts.root, "runs"), runId);
   if (!opts.resume) await mkdir(runDir, { recursive: true });
@@ -174,6 +184,7 @@ async function workOn(
   // The budget a run started with is journaled, so editing the workflow
   // cannot change the deadline of a run that already exists.
   let deadlineMs = wf.limits.deadlineMs;
+  let deadline: number;
   if (opts.resume) {
     const journalText = await readFile(journal, "utf8");
     const events = parseJournal(journalText);
@@ -209,12 +220,31 @@ async function workOn(
       );
     }
     await replay(events, state, runDir, wf);
-    if (state.terminal && state.terminal.status !== "interrupted") {
+    // More time reopens a run that ended on its deadline. Any other ending stands.
+    const reopen = opts.extendDeadlineMs !== undefined && state.terminal?.cause === "deadline";
+    if (state.terminal && state.terminal.status !== "interrupted" && !reopen) {
       return result(runId, runDir, state.terminal.status, state, state.terminal.reason);
+    }
+    // The budget belongs to the run. Past it, only the operator can add time,
+    // and a resume without that changes nothing: the run stays resumable.
+    const extended = events.findLast((e) => e.type === "run.deadline-extended");
+    deadline = extended ? Date.parse(extended.deadline as string) : Date.parse(startedAt) + deadlineMs;
+    if (opts.extendDeadlineMs === undefined && Date.now() > deadline) {
+      throw new Error(
+        `${runId}: the run's deadline passed at ${new Date(deadline).toISOString()}. ` +
+          "Resume with --extend-deadline <minutes> to give it more time, or start a new run.",
+      );
     }
     state.terminal = undefined;
     const droppedTail = await repairTail(journal, journalText);
     if (staleLock !== undefined) await emit("run.lock-taken-over", { stalePid: staleLock });
+    if (opts.extendDeadlineMs !== undefined) {
+      deadline = Date.now() + opts.extendDeadlineMs;
+      await emit("run.deadline-extended", {
+        deadline: new Date(deadline).toISOString(),
+        byMs: opts.extendDeadlineMs,
+      });
+    }
     for (const a of state.attempts.values()) {
       if (a.status === "dispatched") {
         a.status = "abandoned";
@@ -252,6 +282,7 @@ async function workOn(
         inputs: digests,
       })
     ).t;
+    deadline = Date.parse(startedAt) + deadlineMs;
   }
 
   // Inputs always come from the run's snapshot, never the live files.
@@ -270,8 +301,8 @@ async function workOn(
   for (const id of Object.keys(wf.inputs.sources)) sources[id] = inputs[`source:${id}`];
 
   // The time budget belongs to the run, not to each process that works on it.
-  const deadline = Date.parse(startedAt) + deadlineMs;
-  const deadlineSignal = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
+  // (A timer cannot be set further ahead than 2^31-1 ms; the loop checks the clock too.)
+  const deadlineSignal = AbortSignal.timeout(Math.min(2 ** 31 - 1, Math.max(0, deadline - Date.now())));
   const attemptSignal = AbortSignal.any([signal, deadlineSignal]);
 
   // ---- main loop -------------------------------------------------------
@@ -295,8 +326,8 @@ async function workOn(
         state.terminal = { status: "cancelled", reason: "operator cancelled" };
       } else if (Date.now() > deadline || deadlineSignal.aborted) {
         const reason = hadWork ? "run deadline exceeded with work in flight" : "run deadline exceeded";
-        await emit("run.needs-operator", { reason });
-        state.terminal = { status: "needs-operator", reason: "run deadline exceeded" };
+        await emit("run.needs-operator", { reason, cause: "deadline" });
+        state.terminal = { status: "needs-operator", reason: "run deadline exceeded", cause: "deadline" };
       } else {
         const err = failure!.error as Error | undefined;
         const reason = String(err?.message ?? err);
@@ -684,7 +715,10 @@ async function replay(events: Event[], state: State, runDir: string, wf: Workflo
         state.terminal = { status: "accepted" };
         break;
       case "run.needs-operator":
-        state.terminal = { status: "needs-operator", reason: ev.reason as string };
+        state.terminal = { status: "needs-operator", reason: ev.reason as string, cause: ev.cause as string | undefined };
+        break;
+      case "run.deadline-extended":
+        if (state.terminal?.cause === "deadline") state.terminal = undefined;
         break;
       case "run.cancelled":
         state.terminal = { status: "cancelled", reason: ev.reason as string };

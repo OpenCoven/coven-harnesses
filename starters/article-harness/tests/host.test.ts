@@ -607,3 +607,73 @@ test("a run id names one run: it cannot be started twice, and it must be a plain
     /never-started: no such run/,
   );
 });
+
+// ---- the deadline, and the operator's extension -----------------------------
+
+/** Move a run's start into the past, so its deadline has gone by. */
+async function ageRun(journal: string, ms: number) {
+  const lines = (await readFile(journal, "utf8")).split("\n");
+  const started = JSON.parse(lines[0]);
+  started.t = new Date(Date.parse(started.t) - ms).toISOString();
+  await writeFile(journal, [JSON.stringify(started), ...lines.slice(1)].join("\n"));
+}
+
+test("resuming after the deadline changes nothing until the operator extends it", async () => {
+  const run = await interruptedRun();
+  await ageRun(run.journal, 60 * 60 * 1000);
+  const before = await readFile(run.journal, "utf8");
+
+  await assert.rejects(run.resume(), /deadline passed at .*--extend-deadline <minutes>/);
+  assert.equal(await readFile(run.journal, "utf8"), before, "a refused resume must not end the run");
+  await assert.rejects(run.resume({ extendDeadlineMs: 0 }), /extendDeadlineMs must be a positive number/);
+
+  const resumed = await run.resume({ extendDeadlineMs: 60_000 });
+  assert.equal(resumed.status, "accepted");
+  const types = (await events(run.first.runDir)).map((e) => e.type);
+  assert.ok(types.indexOf("run.deadline-extended") > -1);
+  assert.ok(types.indexOf("run.deadline-extended") < types.indexOf("run.resumed"));
+});
+
+test("an extension reopens a run that ended on its deadline, but not a cancelled one", async () => {
+  const root = await scratchRoot();
+  const hung = await loadTrace("desktop");
+  hung.steps.draft[0].delayMs = 5000;
+  const wf: Workflow = { ...workflow, limits: { ...workflow.limits, deadlineMs: 150 } };
+  const first = await runWorkflow({ root, workflow: wf, bindings: BINDINGS, executor: new ScriptedExecutor(hung, root) });
+  assert.equal(first.status, "needs-operator");
+  const resume = (extendDeadlineMs?: number) =>
+    scripted("desktop", root).then((executor) =>
+      runWorkflow({ root, workflow: wf, bindings: BINDINGS, executor, resume: first.runId, extendDeadlineMs }),
+    );
+
+  // Without an extension the run stays where it ended.
+  assert.equal((await resume()).status, "needs-operator");
+  const reopened = await resume(60_000);
+  assert.equal(reopened.status, "accepted");
+  assert.equal((await events(first.runDir)).filter((e) => e.type === "run.accepted").length, 1);
+
+  // Cancelling is the operator's decision; more time does not undo it.
+  const controller = new AbortController();
+  const slow = await loadTrace("desktop");
+  slow.steps.checkSources[0].delayMs = 500;
+  slow.steps.draft[0].delayMs = 500;
+  setTimeout(() => controller.abort(), 50);
+  const cancelled = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: new ScriptedExecutor(slow, root),
+    signal: controller.signal,
+  });
+  assert.equal(cancelled.status, "cancelled");
+  const again = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: await scripted("desktop", root),
+    resume: cancelled.runId,
+    extendDeadlineMs: 60_000,
+  });
+  assert.equal(again.status, "cancelled");
+  assert.ok(!(await events(cancelled.runDir)).some((e) => e.type === "run.deadline-extended"));
+});
