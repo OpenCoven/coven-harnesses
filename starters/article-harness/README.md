@@ -4,12 +4,12 @@ A starter for OpenCoven harnesses. You describe the work, supply sources and a r
 
 The example writes a ~150-word launch note for **Quill**, a fictional editor. Draft recovery has shipped on desktop. On mobile it is only planned. The run is accepted only if every availability claim cites a passage that appears word for word in a supplied source.
 
-> Status: v0.1 starter, built from Nova's [canonical harness template proposal](../../docs/proposals/canonical-harness-template.md). The offline demo and tests are verified. Dispatch to live familiars through `coven run` is implemented but has **not yet been exercised end to end**. See [Status and limits](#status-and-limits).
+> Status: v0.1 starter, built from Nova's [canonical harness template proposal](../../docs/proposals/canonical-harness-template.md). The offline demo and tests are verified. Dispatch to live familiars through `coven run` has had **one accepted end-to-end run**, made against an isolated `COVEN_HOME`. See [Status and limits](#status-and-limits).
 
 ## Requirements
 
 - Node.js 22.18 or later. Node runs the `.ts` files directly, so there is no build step and nothing to install.
-- For live runs: the `coven` CLI, a reachable daemon, and familiars in your `familiars.toml`.
+- For live runs: the `coven` CLI, a `COVEN_HOME` it can write to (default `~/.coven`), and familiars in your `familiars.toml`. `coven run` starts the harness itself, so the daemon does not need to be running.
 
 ## Your first five minutes
 
@@ -112,12 +112,23 @@ coven run <harness> --familiar <id> --permission read-only --stream-json --archi
   --title "<run-id> <attempt-id>" --labels harness:article,run:<run-id>,attempt:<attempt-id> "<prompt>"
 ```
 
-The daemon injects the bound familiar's identity, and the session is recorded in the daemon ledger with labels that link it back to this run. The executor reads the final `result` event. A decide step must answer with the JSON contract shown in the prompt. Anything else goes to the operator.
+Coven injects the bound familiar's identity, and the session is recorded in the ledger under `COVEN_HOME` with labels that link it back to this run. The executor reads the final `result` event. A decide step must answer with the JSON contract shown in the prompt. Anything else goes to the operator.
+
+If `~/.coven` is read-only where you run this (a sandboxed agent turn, for example), `coven` fails with `failed to set Coven home permissions`. Point `COVEN_HOME` at a writable copy instead:
+
+```sh
+H="$(mktemp -d)"; chmod 700 "$H"
+cp ~/.coven/familiars.toml ~/.coven/config.toml "$H/"
+COVEN_HOME="$H" npm start
+```
+
+The starter reads the roster from `COVEN_HOME` and passes it on to `coven run`. Sessions from such a run are recorded in that copy's ledger only. They do not appear in `coven sessions` for your shared home, and nothing can attach to them afterwards.
 
 ## Status and limits
 
 - **Verified:** the offline demo, 18 tests and `tsc --strict` (TypeScript 5.9), all on Node 24.18.
-- **Not yet verified:** a live `coven run` dispatch from this starter. The prompt shape and stream parsing were checked against recorded `coven run --stream-json` receipts, but no live run has been made.
+- **Verified once, live:** on 2026-12-06 `node src/cli.ts run --executor coven` returned `run-20261206181200-3da724 accepted` (exit 0) with `COVEN_HOME` set to a writable copy holding `familiars.toml` and `config.toml`, and no daemon reachable. Five attempts ran as `coven run` sessions: `checkSources.a1` (sage), `draft.a1` (charm), `review.a1` (nova, requested changes), `draft.a2` (charm), `review.a2` (nova, accepted).
+- **Not yet verified:** a live run against the shared `~/.coven` with the daemon running, and cancel, deadline or resume during a live run. Those paths are covered by the scripted executor only.
 - **Local journal, not the ledger of record:** in a full deployment the Coven daemon ledger and Psyche own task and attempt semantics. `events.jsonl` is this starter's inspectable local export. When the Psyche protocol and the Familiar Contract publish pinned versions, `src/host/` should consume them rather than keep its own model.
 - **Uncertain effects:** every assignment is read-only (`--permission read-only`), so an attempt with no recorded completion is safe to redispatch, and resume does exactly that. A domain that grants write or publish effects needs reconciliation before retrying; this starter doesn't provide it yet.
 - **Deadline:** the budget runs from `run.started` and is not reset on resume. It aborts attempts that are still in flight.
