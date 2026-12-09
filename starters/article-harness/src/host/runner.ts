@@ -6,7 +6,7 @@
 // can be resumed by replaying its journal. In a full Coven deployment the
 // daemon ledger is the execution record of authority; this journal is the
 // starter's local, inspectable export.
-import { appendFile, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, rename, truncate, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { checkClaims, parseDecision, sha256 } from "./validate.ts";
@@ -95,7 +95,8 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
   let startedInputs: Record<string, string> | undefined;
   if (opts.resume) {
     if (!/^[\w.-]+$/.test(runId) || runId.includes("..")) throw new Error(`invalid run id "${runId}"`);
-    const events = parseJournal(await readFile(journal, "utf8"));
+    const journalText = await readFile(journal, "utf8");
+    const events = parseJournal(journalText);
     const started = events.find((e) => e.type === "run.started");
     if (!started) throw new Error(`${runId}: journal has no run.started event`);
     startedAt = started.t;
@@ -115,6 +116,7 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
       return result(runId, runDir, state.terminal.status, state, state.terminal.reason);
     }
     state.terminal = undefined;
+    const droppedTail = await repairTail(journal, journalText);
     for (const a of state.attempts.values()) {
       if (a.status === "dispatched") {
         a.status = "abandoned";
@@ -124,7 +126,10 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
         });
       }
     }
-    await emit("run.resumed", { reused: [...state.outputs.values()].map((o) => o.attemptId) });
+    await emit("run.resumed", {
+      reused: [...state.outputs.values()].map((o) => o.attemptId),
+      ...(droppedTail === undefined ? {} : { droppedTail }),
+    });
   } else {
     await mkdir(join(runDir, "inputs"), { recursive: true });
     await mkdir(join(runDir, "attempts"), { recursive: true });
@@ -447,6 +452,26 @@ export function parseJournal(text: string): Event[] {
     }
   });
   return out;
+}
+
+/**
+ * Make the journal end on a line boundary before anything is appended to it.
+ * parseJournal has already ignored a torn final line, but an append after it
+ * would fuse two events into one corrupt line in the middle of the journal.
+ * The fragment is cut away and returned so the resume can record it.
+ */
+async function repairTail(journal: string, text: string): Promise<string | undefined> {
+  if (text === "" || text.endsWith("\n")) return undefined;
+  const cut = text.lastIndexOf("\n") + 1;
+  const last = text.slice(cut);
+  try {
+    JSON.parse(last);
+  } catch {
+    await truncate(journal, Buffer.byteLength(text.slice(0, cut)));
+    return last;
+  }
+  await appendFile(journal, "\n"); // a whole event that only lost its newline
+  return undefined;
 }
 
 function applyRequestChanges(

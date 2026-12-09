@@ -20,7 +20,7 @@ import {
 } from "./host/bindings.ts";
 import type { RosterFamiliar } from "./host/bindings.ts";
 import { CovenExecutor, ScriptedExecutor } from "./host/executors.ts";
-import { runWorkflow } from "./host/runner.ts";
+import { parseJournal, runWorkflow } from "./host/runner.ts";
 import type { Executor } from "./host/types.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -83,7 +83,8 @@ async function main(): Promise<number> {
   if (command === "show") {
     if (!arg) throw new Error("usage: show <run-id>");
     const dir = runDirFor(arg);
-    const events = (await readFile(join(dir, "events.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    // parseJournal tolerates a final line torn by a kill; show never repairs.
+    const events = parseJournal(await readFile(join(dir, "events.jsonl"), "utf8")) as Array<Record<string, any>>;
     for (const ev of events) {
       const detail = ev.attemptId ? `${ev.attemptId}${ev.familiar ? ` -> ${ev.familiar}` : ""}` : ev.reason ?? "";
       const extra = ev.decision ? ` ${ev.decision}${ev.reviewed ? ` (reviewed ${ev.reviewed})` : ""}` : "";

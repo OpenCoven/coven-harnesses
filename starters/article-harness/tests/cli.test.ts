@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp } from "node:fs/promises";
+import { appendFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "./helpers.ts";
@@ -44,6 +44,12 @@ test("the offline preview, demo and show need no Coven on the machine", async ()
   const show = cli(box, "show", runId);
   assert.equal(show.code, 0, show.out + show.err);
   assert.match(show.out, /run\.accepted/);
+
+  // A journal whose last line was torn by a kill is still readable.
+  await appendFile(join(box.runs, runId, "events.jsonl"), '{"t":"2026-12-09T00:00:00.000Z","ty');
+  const torn = cli(box, "show", runId);
+  assert.equal(torn.code, 0, torn.out + torn.err);
+  assert.match(torn.out, /run\.accepted/);
 });
 
 test("a live preview reads the operator's roster and refuses to start without one", async () => {

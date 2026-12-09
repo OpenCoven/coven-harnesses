@@ -2,7 +2,7 @@
 // parallel starts, bounded revisions, refused acceptance, recovery and cancel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import workflow from "../src/workflow.ts";
 import { parseRoster, preview } from "../src/host/bindings.ts";
@@ -197,6 +197,66 @@ test("a crash between the accept decision and run.accepted is finished by resume
 test("a torn final journal line is dropped; corruption mid-journal is fatal", () => {
   assert.equal(parseJournal('{"t":"x","type":"a"}\n{"t":"y","ty').length, 1);
   assert.throws(() => parseJournal('{"t":"x","ty\n{"t":"y","type":"b"}\n'), /line 1 is corrupt/);
+});
+
+test("resume cuts a torn tail away before it appends, so the run can be resumed again", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  const killed: Trace = structuredClone(trace);
+  killed.steps.review = [{ fail: "killed" }, { fail: "killed again" }];
+
+  const first = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(killed, root) });
+  assert.equal(first.status, "interrupted");
+  const journal = join(first.runDir, "events.jsonl");
+  const torn = '{"t":"2026-12-09T00:00:00.000Z","ty';
+  await appendFile(journal, torn);
+
+  const second = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: new ScriptedExecutor(killed, root),
+    resume: first.runId,
+  });
+  assert.equal(second.status, "interrupted");
+  // Every line is whole again, and the fragment is kept as evidence.
+  const evs = await events(first.runDir);
+  assert.equal(evs.find((e) => e.type === "run.resumed").droppedTail, torn);
+
+  const finishing: Trace = structuredClone(trace);
+  finishing.steps.review = [{ fail: "unused" }, { fail: "unused" }, trace.steps.review[0], trace.steps.review[1]];
+  const third = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: new ScriptedExecutor(finishing, root),
+    resume: first.runId,
+  });
+  assert.equal(third.status, "accepted");
+});
+
+test("a final journal line that is whole but lost its newline is kept", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  const killed: Trace = structuredClone(trace);
+  killed.steps.review = [{ fail: "killed" }];
+  const first = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: new ScriptedExecutor(killed, root) });
+  const journal = join(first.runDir, "events.jsonl");
+  await writeFile(journal, (await readFile(journal, "utf8")).trimEnd());
+
+  const resumedTrace: Trace = structuredClone(trace);
+  resumedTrace.steps.review = [trace.steps.review[0], trace.steps.review[0], trace.steps.review[1]];
+  const resumed = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: new ScriptedExecutor(resumedTrace, root),
+    resume: first.runId,
+  });
+  assert.equal(resumed.status, "accepted");
+  const evs = await events(first.runDir);
+  assert.ok(evs.some((e) => e.type === "run.interrupted"));
+  assert.equal(evs.find((e) => e.type === "run.resumed").droppedTail, undefined);
 });
 
 test("resume refuses to send work to familiars the run did not start with", async () => {
