@@ -84,10 +84,15 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
   const paths = inputPaths(wf);
   const state = emptyState();
 
-  const emit = async (type: string, data: Record<string, unknown> = {}) => {
+  // Appends are queued, so events reach the journal in the order they were
+  // emitted even when steps run in parallel. Two concurrent appendFile calls
+  // can otherwise finish in either order.
+  let lastWrite: Promise<unknown> = Promise.resolve();
+  const emit = (type: string, data: Record<string, unknown> = {}): Promise<Event> => {
     const ev: Event = { t: new Date().toISOString(), type, ...data };
-    await appendFile(journal, JSON.stringify(ev) + "\n");
-    return ev;
+    const write = lastWrite.then(() => appendFile(journal, JSON.stringify(ev) + "\n"));
+    lastWrite = write.catch(() => {});
+    return write.then(() => ev);
   };
 
   // ---- start or resume -------------------------------------------------
