@@ -43,3 +43,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Offline preview and demo on a machine with no Coven
+        run: npm run preview && npm run demo
+        env:
+          COVEN_HOME: ${{ runner.temp }}/no-coven-here

@@ -10,6 +10,7 @@
   },
   "scripts": {
     "preview": "node src/cli.ts preview",
+    "preview:live": "node src/cli.ts preview --executor coven",
     "demo": "node src/cli.ts run --executor scripted",
     "start": "node src/cli.ts run --executor coven",
     "show": "node src/cli.ts show",

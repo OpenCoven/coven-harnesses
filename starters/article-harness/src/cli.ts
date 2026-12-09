@@ -1,6 +1,7 @@
 // article-harness CLI: preview, run, show.
 //
-//   node src/cli.ts preview
+//   node src/cli.ts preview                      # the offline demo, bundled roster
+//   node src/cli.ts preview --executor coven     # your own Coven roster
 //   node src/cli.ts run --executor scripted      # offline demo, recorded trace
 //   node src/cli.ts run --executor coven         # dispatch to your familiars
 //   node src/cli.ts run --resume <run-id>
@@ -35,6 +36,18 @@ const { values, positionals } = parseArgs({
     "runs-dir": { type: "string", default: join(ROOT, "runs") },
   },
 });
+
+const DEMO_ROSTER = join(ROOT, "fixtures", "familiars.toml");
+
+/**
+ * The roster follows the executor. The scripted executor stands in for
+ * familiars, so the offline preview and demo read the bundled roster and work
+ * on a machine with no Coven. A live run reads the operator's own roster.
+ */
+function rosterPathFor(executor: string): string {
+  if (values.roster) return resolve(values.roster);
+  return executor === "scripted" ? DEMO_ROSTER : defaultRosterPath();
+}
 
 async function tryRoster(path: string): Promise<RosterFamiliar[] | null> {
   try {
@@ -81,14 +94,22 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const rosterPath = values.roster ? resolve(values.roster) : defaultRosterPath();
+  const executorName = values.executor!;
+  if (executorName !== "scripted" && executorName !== "coven") {
+    throw new Error(`unknown executor "${executorName}" (scripted | coven)`);
+  }
+  const rosterPath = rosterPathFor(executorName);
   const roster = await tryRoster(rosterPath);
   const binding = await loadBindings(resolve(values.bindings!));
   const p = preview(workflow, roster, binding);
 
   if (command === "preview") {
     console.log(formatPreview(workflow, p));
-    console.log(`\nRoster: ${roster ? rosterPath : "not found"}`);
+    const note = rosterPath === DEMO_ROSTER ? " (bundled demo roster)" : "";
+    console.log(`\nRoster: ${roster ? rosterPath + note : `not found at ${rosterPath}`}`);
+    if (rosterPath === DEMO_ROSTER) {
+      console.log("Check your own Coven before a live run: npm run preview:live");
+    }
     return p.ok ? 0 : 1;
   }
 
@@ -99,9 +120,8 @@ async function main(): Promise<number> {
   }
 
   let executor: Executor;
-  if (values.executor === "scripted") executor = await scriptedFor();
-  else if (values.executor === "coven") executor = new CovenExecutor({ harness: binding.harness ?? "claude", cwd: ROOT });
-  else throw new Error(`unknown executor "${values.executor}" (scripted | coven)`);
+  if (executorName === "scripted") executor = await scriptedFor();
+  else executor = new CovenExecutor({ harness: binding.harness ?? "claude", cwd: ROOT });
 
   const controller = new AbortController();
   process.once("SIGINT", () => {
