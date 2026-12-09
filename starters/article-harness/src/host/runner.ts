@@ -9,7 +9,7 @@
 import { appendFile, copyFile, mkdir, readFile, rename, truncate, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
-import { checkClaims, parseDecision, sha256 } from "./validate.ts";
+import { checkClaims, parseDecision, sha256, workflowDigest } from "./validate.ts";
 import { planWaves } from "./bindings.ts";
 import { isDecideStep } from "./types.ts";
 import type {
@@ -37,7 +37,7 @@ export interface RunOptions {
   runId?: string;
 }
 
-type Event = { t: string; type: string } & Record<string, unknown>;
+export type Event = { t: string; type: string } & Record<string, unknown>;
 
 interface State {
   outputs: Map<string, { attemptId: string; content: string }>;
@@ -98,6 +98,9 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
   // ---- start or resume -------------------------------------------------
   let startedAt: string;
   let startedInputs: Record<string, string> | undefined;
+  // The budget a run started with is journaled, so editing the workflow
+  // cannot change the deadline of a run that already exists.
+  let deadlineMs = wf.limits.deadlineMs;
   if (opts.resume) {
     if (!/^[\w.-]+$/.test(runId) || runId.includes("..")) throw new Error(`invalid run id "${runId}"`);
     const journalText = await readFile(journal, "utf8");
@@ -106,6 +109,23 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
     if (!started) throw new Error(`${runId}: journal has no run.started event`);
     startedAt = started.t;
     startedInputs = started.inputs as Record<string, string>;
+    // A run is finished by the executor and under the workflow it began with.
+    // Otherwise a live run could be resumed, and accepted, from recorded fixtures.
+    if (started.executor !== opts.executor.name) {
+      throw new Error(
+        `${runId}: this run started with executor "${started.executor}" and cannot be resumed with "${opts.executor.name}". ` +
+          "Resume with the executor it started with, or start a new run.",
+      );
+    }
+    if (typeof started.workflowDigest !== "string" || typeof started.deadlineMs !== "number") {
+      throw new Error(
+        `${runId}: the journal records no workflow digest, so the run was started by an older version of this starter and cannot be checked. Start a new run.`,
+      );
+    }
+    if (started.workflowDigest !== workflowDigest(wf)) {
+      throw new Error(`${runId}: the workflow changed since the run started. Restore src/workflow.ts or start a new run.`);
+    }
+    deadlineMs = started.deadlineMs;
     // Resumed work goes to the familiars the run started with, or nowhere.
     const was = started.bindings as Record<string, string>;
     const drift = Object.keys({ ...was, ...opts.bindings }).filter((k) => was[k] !== opts.bindings[k]);
@@ -149,6 +169,8 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
       await emit("run.started", {
         runId,
         workflow: wf.name,
+        workflowDigest: workflowDigest(wf),
+        deadlineMs,
         executor: opts.executor.name,
         bindings: opts.bindings,
         inputs: digests,
@@ -172,7 +194,7 @@ export async function runWorkflow(opts: RunOptions): Promise<RunResult> {
   for (const id of Object.keys(wf.inputs.sources)) sources[id] = inputs[`source:${id}`];
 
   // The time budget belongs to the run, not to each process that works on it.
-  const deadline = Date.parse(startedAt) + wf.limits.deadlineMs;
+  const deadline = Date.parse(startedAt) + deadlineMs;
   const deadlineSignal = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
   const attemptSignal = AbortSignal.any([signal, deadlineSignal]);
 
@@ -442,6 +464,14 @@ async function writeAtomic(path: string, body: string) {
   const tmp = `${path}.${process.pid}.tmp`;
   await writeFile(tmp, body);
   await rename(tmp, path);
+}
+
+/** The run.started event of an existing run: what the run was started with. */
+export async function readRunStart(runDir: string): Promise<Event> {
+  const events = parseJournal(await readFile(join(runDir, "events.jsonl"), "utf8"));
+  const started = events.find((e) => e.type === "run.started");
+  if (!started) throw new Error(`${runDir}: journal has no run.started event`);
+  return started;
 }
 
 /** Parse the journal. A torn final line (killed mid-append) is dropped; corruption elsewhere is fatal. */

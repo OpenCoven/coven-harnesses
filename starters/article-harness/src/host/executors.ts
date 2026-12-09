@@ -2,7 +2,7 @@
 // for identity, authority or acceptance: those are checked by the host.
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { Assignment, Executor } from "./types.ts";
 
 // ---------------------------------------------------------------------------
@@ -42,7 +42,8 @@ export class ScriptedExecutor implements Executor {
 
   static async fromFile(path: string, baseDir: string): Promise<ScriptedExecutor> {
     const trace = JSON.parse(await readFile(path, "utf8")) as Trace;
-    return new ScriptedExecutor(trace, baseDir, `scripted:${path.slice(baseDir.length + 1)}`);
+    // Named by the trace it replays, relative to the starter, so a resume can find it again.
+    return new ScriptedExecutor(trace, baseDir, `scripted:${relative(baseDir, path)}`);
   }
 
   async execute(a: Assignment, signal: AbortSignal): Promise<string> {

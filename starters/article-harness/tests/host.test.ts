@@ -277,6 +277,55 @@ test("resume refuses to send work to familiars the run did not start with", asyn
   );
 });
 
+test("resume refuses an executor or a workflow the run did not start with", async () => {
+  const root = await scratchRoot();
+  const trace = await loadTrace("desktop");
+  const killed: Trace = structuredClone(trace);
+  killed.steps.review = [{ fail: "killed" }];
+  // The run starts live; the fixtures must not be able to finish it.
+  const first = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: new ScriptedExecutor(killed, root, "coven:claude"),
+  });
+  assert.equal(first.status, "interrupted");
+  const journal = join(first.runDir, "events.jsonl");
+  const before = await readFile(journal, "utf8");
+
+  const resume = (over: Partial<Parameters<typeof runWorkflow>[0]>) =>
+    runWorkflow({
+      root,
+      workflow,
+      bindings: BINDINGS,
+      executor: new ScriptedExecutor(trace, root, "coven:claude"),
+      resume: first.runId,
+      ...over,
+    });
+
+  await assert.rejects(
+    resume({ executor: new ScriptedExecutor(trace, root) }),
+    /started with executor "coven:claude" and cannot be resumed with "scripted"/,
+  );
+  await assert.rejects(
+    resume({ workflow: { ...workflow, limits: { ...workflow.limits, deadlineMs: 24 * 60 * 60 * 1000 } } }),
+    /workflow changed since the run started/,
+  );
+  await assert.rejects(
+    resume({ workflow: { ...workflow, steps: { ...workflow.steps, draft: { ...workflow.steps.draft, produce: "Write anything." } } } }),
+    /workflow changed since the run started/,
+  );
+  // A refused resume leaves the journal exactly as it was.
+  assert.equal(await readFile(journal, "utf8"), before);
+
+  // A journal from before the digest was recorded cannot be verified, so it is refused too.
+  const lines = before.split("\n");
+  const started = JSON.parse(lines[0]);
+  delete started.workflowDigest;
+  await writeFile(journal, [JSON.stringify(started), ...lines.slice(1)].join("\n"));
+  await assert.rejects(resume({}), /records no workflow digest/);
+});
+
 test("preview rejects a read the runner could never satisfy", () => {
   const roster = parseRoster(ROSTER);
   const bad = {

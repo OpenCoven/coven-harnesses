@@ -2,10 +2,30 @@
 // acceptance. These checks do not judge whether a quote *supports* a claim;
 // that judgment belongs to the reviewing familiar (rubric check 4).
 import { createHash } from "node:crypto";
-import type { Claim, Decision } from "./types.ts";
+import type { Claim, Decision, Workflow } from "./types.ts";
 
 export function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
+}
+
+/** JSON with object keys sorted, so a digest does not depend on key order. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).filter((k) => obj[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(obj[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * Identifies the workflow a run started with: its name, inputs, steps and
+ * limits. A resume compares it, so work is never finished under a different
+ * definition than the one it began under.
+ */
+export function workflowDigest(wf: Workflow): string {
+  return sha256(canonical(wf));
 }
 
 /** Strip simple markdown and collapse whitespace before substring matching. */

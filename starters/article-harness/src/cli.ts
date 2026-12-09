@@ -4,7 +4,7 @@
 //   node src/cli.ts preview --executor coven     # your own Coven roster
 //   node src/cli.ts run --executor scripted      # offline demo, recorded trace
 //   node src/cli.ts run --executor coven         # dispatch to your familiars
-//   node src/cli.ts run --resume <run-id>
+//   node src/cli.ts run --resume <run-id>         # with the executor it started with
 //   node src/cli.ts show <run-id>
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -20,7 +20,7 @@ import {
 } from "./host/bindings.ts";
 import type { RosterFamiliar } from "./host/bindings.ts";
 import { CovenExecutor, ScriptedExecutor } from "./host/executors.ts";
-import { parseJournal, runWorkflow } from "./host/runner.ts";
+import { parseJournal, readRunStart, runWorkflow } from "./host/runner.ts";
 import type { Executor } from "./host/types.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,7 +30,7 @@ const { values, positionals } = parseArgs({
   options: {
     roster: { type: "string" },
     bindings: { type: "string", default: join(ROOT, "coven.bindings.json") },
-    executor: { type: "string", default: "scripted" },
+    executor: { type: "string" },
     trace: { type: "string" },
     resume: { type: "string" },
     "runs-dir": { type: "string", default: join(ROOT, "runs") },
@@ -63,15 +63,33 @@ function runDirFor(id: string): string {
 }
 
 /**
+ * Which executor to use. A resume without --executor continues with the one
+ * the run started with, so a live run is never finished from recorded fixtures
+ * by accident. The host refuses a mismatch either way.
+ */
+async function executorNameFor(command: string): Promise<"scripted" | "coven"> {
+  let name = values.executor;
+  if (!name && command === "run" && values.resume) {
+    name = String((await readRunStart(runDirFor(values.resume))).executor).split(":")[0];
+  }
+  name ??= "scripted";
+  if (name !== "scripted" && name !== "coven") throw new Error(`unknown executor "${name}" (scripted | coven)`);
+  return name;
+}
+
+/**
  * The scripted demo picks the recorded trace that matches the brief's
- * audience. A resumed run uses the brief it started with, not the live file.
+ * audience. A resumed run replays the trace it started with.
  */
 async function scriptedFor(): Promise<Executor> {
   if (values.trace) return ScriptedExecutor.fromFile(resolve(values.trace), ROOT);
-  const briefPath = values.resume
-    ? join(runDirFor(values.resume), "inputs", workflow.inputs.brief)
-    : join(ROOT, workflow.inputs.brief);
-  const brief = (await readFile(briefPath, "utf8")).replace(/<!--[\s\S]*?-->/g, "");
+  if (values.resume) {
+    const started = String((await readRunStart(runDirFor(values.resume))).executor);
+    if (started.startsWith("scripted:")) {
+      return ScriptedExecutor.fromFile(resolve(ROOT, started.slice("scripted:".length)), ROOT);
+    }
+  }
+  const brief = (await readFile(join(ROOT, workflow.inputs.brief), "utf8")).replace(/<!--[\s\S]*?-->/g, "");
   const audience = /^Audience:\s*(.*)$/m.exec(brief)?.[1] ?? "";
   const which = /mobile/i.test(audience) ? "mobile" : "desktop";
   return ScriptedExecutor.fromFile(join(ROOT, "fixtures", `${which}.trace.json`), ROOT);
@@ -95,10 +113,7 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const executorName = values.executor!;
-  if (executorName !== "scripted" && executorName !== "coven") {
-    throw new Error(`unknown executor "${executorName}" (scripted | coven)`);
-  }
+  const executorName = await executorNameFor(command);
   const rosterPath = rosterPathFor(executorName);
   const roster = await tryRoster(rosterPath);
   const binding = await loadBindings(resolve(values.bindings!));
@@ -145,7 +160,7 @@ async function main(): Promise<number> {
   for (const a of res.attempts) console.log(`  ${a.attemptId.padEnd(16)} ${a.familiar.padEnd(8)} ${a.status}`);
   console.log(`\nRun folder: ${res.runDir}`);
   if (res.status === "accepted") console.log("Open draft.md, claims.json and receipt.json there.");
-  if (res.status === "interrupted") console.log(`Resume with: node src/cli.ts run --executor ${values.executor} --resume ${res.runId}`);
+  if (res.status === "interrupted") console.log(`Resume with: node src/cli.ts run --resume ${res.runId}`);
   console.log(`Trace: node src/cli.ts show ${res.runId}`);
   return res.status === "accepted" ? 0 : 2;
 }
