@@ -8,12 +8,14 @@ A harness turns a domain brief into a recoverable run across familiars. The doma
 
 | Starter | What it shows | Status |
 |---|---|---|
-| [`starters/article-harness`](starters/article-harness) | Source review and drafting run in parallel; a coordinator sends work back for revision and accepts only claims traced to verbatim sources | v0.1: offline demo and tests verified; live `coven run` dispatch not yet exercised |
+| [`starters/article-harness`](starters/article-harness) | Source review and drafting run in parallel; a coordinator sends work back for revision and accepts only claims traced to verbatim sources | v0.1: offline demo and tests verified; one accepted live run through `coven run` |
 
 ```sh
 cd starters/article-harness
 npm run preview && npm run demo && npm test
 ```
+
+None of the three needs a Coven or an install: the preview and demo use a bundled demo roster and a recorded trace.
 
 ## Design
 

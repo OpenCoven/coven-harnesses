@@ -16,14 +16,14 @@ Give a builder a short path from a domain brief to a recoverable multi-familiar 
 | Execution | OpenCoven/coven and OpenCoven/sdk | Runtime and client maintainers | Supervise sessions and surface native receipts | Confirmed compatible client and daemon | A second scheduler or ledger of record |
 | Domain starter | Proposed SDK example | A builder owns their domain workflow | Define inputs, skills, artifacts, review rubric and allowed side effects | Adapters for the capabilities it uses | Changing upstream contracts by editing a template |
 
-Source inspection used local checkouts. These paths establish repository intent or code shape. This proposal did not run a cross-project integration.
+Source inspection used local checkouts of the repositories named below. These files establish repository intent or code shape. This proposal did not run a cross-project integration.
 
-- /Users/buns/Documents/GitHub/OpenCoven/psyche/README.md describes canonical ownership and the pre-1.0 foundation.
-- /Users/buns/Documents/GitHub/OpenCoven/psyche/profiles/operator-demo/README.md documents reopening verified and uncertain outcomes after a restart, using native Build actions and synthetic browser handlers.
-- /Users/buns/Documents/GitHub/OpenCoven/coven-threads/README.md places the protected-authority validator inside the trusted daemon and records outstanding Phase 5 coherence work.
-- /Users/buns/Documents/GitHub/OpenCoven/sdk/packages/coven/README.md documents client calls for one familiar mission. Multi-familiar integration requires independent verification.
-- /Users/buns/Documents/GitHub/OpenCoven/coven-agents/lib/teams/handoff.ts already defines a bounded evidence-carrying team handoff and explicit failure outcomes. Check compatibility before adopting that representation.
-- /Users/buns/.coven/workspaces/familiars/nova/artifacts/2026-09-14-orchestration-comparison-closeout.md records eight paired development cases. The baseline got eight correct, the procedure arm seven. This motivates testing overhead and keeping routine accounting in code. It does not measure single-agent versus swarm performance.
+- `README.md` in OpenCoven/psyche describes canonical ownership and the pre-1.0 foundation.
+- `profiles/operator-demo/README.md` in OpenCoven/psyche documents reopening verified and uncertain outcomes after a restart, using native Build actions and synthetic browser handlers.
+- `README.md` in OpenCoven/coven-threads places the protected-authority validator inside the trusted daemon and records outstanding Phase 5 coherence work.
+- `packages/coven/README.md` in OpenCoven/sdk documents client calls for one familiar mission. Multi-familiar integration requires independent verification.
+- `lib/teams/handoff.ts` in OpenCoven/coven-agents already defines a bounded evidence-carrying team handoff and explicit failure outcomes. Check compatibility before adopting that representation.
+- Nova's orchestration comparison closeout of 2026-09-14, a private workspace note that is not published here, records eight paired development cases. The baseline got eight correct, the procedure arm seven. This motivates testing overhead and keeping routine accounting in code. It does not measure single-agent versus swarm performance.
 
 ## Design choices
 
@@ -73,7 +73,7 @@ article-harness/
 ├── tests/
 │   └── article.test.ts         # Desktop is available; mobile is planned
 ├── package.json                # Starter commands and shared dependencies
-├── pnpm-lock.yaml
+├── package-lock.json
 └── .gitignore                  # Excludes generated runs
 ```
 
@@ -91,7 +91,7 @@ runs/<run-id>/
 
 ## Proposed workflow.ts
 
-The standalone sketch is saved beside this proposal as `2026-11-29-article-workflow.ts`. The fields illustrate a candidate starter interface. Each step becomes ready when its inputs exist. The host resolves capabilities to eligible familiars, versions outputs by attempt, and binds each review to the draft revision it inspected. A revision creates a new draft attempt and requires a fresh review. Source findings can be reused while their inputs are unchanged. On acceptance the host snapshots the brief, validates the structured claim links against that draft and the source revisions, exports the two named outputs, and records the acceptance reference in `receipt.json`. The illustrative two-revision limit ends in operator review if findings remain unresolved.
+The standalone sketch is saved beside this proposal as [`article-workflow.sketch.ts`](article-workflow.sketch.ts). The fields illustrate a candidate starter interface. Each step becomes ready when its inputs exist. The host resolves capabilities to eligible familiars, versions outputs by attempt, and binds each review to the draft revision it inspected. A revision creates a new draft attempt and requires a fresh review. Source findings can be reused while their inputs are unchanged. On acceptance the host snapshots the brief, validates the structured claim links against that draft and the source revisions, exports the two named outputs, and records the acceptance reference in `receipt.json`. The illustrative two-revision limit ends in operator review if findings remain unresolved.
 
 ```ts
 // Proposed starter format. The host binds capabilities to local familiars.
