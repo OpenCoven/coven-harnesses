@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { access, appendFile, chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, appendFile, chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import workflow from "../src/workflow.ts";
@@ -676,4 +676,66 @@ test("an extension reopens a run that ended on its deadline, but not a cancelled
   });
   assert.equal(again.status, "cancelled");
   assert.ok(!(await events(cancelled.runDir)).some((e) => e.type === "run.deadline-extended"));
+});
+
+// ---- exports appear only after the commit point ------------------------------
+
+test("exports are staged, committed by run.accepted, and only then moved into the run folder", async () => {
+  const root = await scratchRoot();
+  const runDir = join(root, "runs", "staged-run");
+  // Block the last move: a folder already sits where receipt.json belongs.
+  // The process "dies" after the commit, part-way through moving the exports.
+  await mkdir(join(runDir, "receipt.json", "in-the-way"), { recursive: true });
+
+  await assert.rejects(
+    runWorkflow({ root, workflow, bindings: BINDINGS, executor: await scripted("desktop", root), runId: "staged-run" }),
+  );
+  const evs = await events(runDir);
+  assert.equal(evs.at(-1).type, "run.accepted", "the commit is journaled before any export is moved");
+  assert.deepEqual(Object.keys(evs.at(-1).files).sort(), ["brief.md", "claims.json", "draft.md", "receipt.json"]);
+  assert.equal(JSON.parse(await readFile(join(runDir, ".staged", "receipt.json"), "utf8")).status, "accepted");
+
+  // Resuming the accepted run finishes the move, and nothing else.
+  await rm(join(runDir, "receipt.json"), { recursive: true });
+  const resumed = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: await scripted("desktop", root),
+    resume: "staged-run",
+  });
+  assert.equal(resumed.status, "accepted");
+  for (const file of ["brief.md", "claims.json", "draft.md", "receipt.json"]) {
+    assert.equal(await exists(join(runDir, file)), true, file);
+  }
+  assert.equal(await exists(join(runDir, ".staged")), false);
+  assert.equal((await events(runDir)).length, evs.length, "finishing the move journals nothing");
+});
+
+test("a crash before run.accepted leaves nothing that looks accepted, and resume redoes the acceptance", async () => {
+  const root = await scratchRoot();
+  const first = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: await scripted("desktop", root) });
+  assert.equal(await exists(join(first.runDir, ".staged")), false);
+
+  // Rebuild the state a kill between staging and the commit leaves behind.
+  const journal = join(first.runDir, "events.jsonl");
+  const kept = (await readFile(journal, "utf8")).split("\n").filter((l) => l && !l.includes('"run.accepted"'));
+  await writeFile(journal, kept.join("\n") + "\n");
+  await mkdir(join(first.runDir, ".staged"));
+  for (const file of ["brief.md", "claims.json", "draft.md", "receipt.json"]) {
+    await rename(join(first.runDir, file), join(first.runDir, ".staged", file));
+  }
+  await writeFile(join(first.runDir, ".staged", "receipt.json"), "left over from the killed process");
+
+  const resumed = await runWorkflow({
+    root,
+    workflow,
+    bindings: BINDINGS,
+    executor: await scripted("desktop", root),
+    resume: first.runId,
+  });
+  assert.equal(resumed.status, "accepted");
+  assert.equal((await events(first.runDir)).filter((e) => e.type === "run.accepted").length, 1);
+  assert.equal(JSON.parse(await readFile(join(first.runDir, "receipt.json"), "utf8")).accepted.attemptId, "draft.a2");
+  assert.equal(await exists(join(first.runDir, ".staged")), false);
 });

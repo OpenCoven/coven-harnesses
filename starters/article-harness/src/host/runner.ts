@@ -221,6 +221,11 @@ async function workOn(
     }
     await replay(events, state, runDir, wf);
     // More time reopens a run that ended on its deadline. Any other ending stands.
+    if (state.terminal?.status === "accepted") {
+      // The commit is journaled; a process that died while moving the exports is finished here.
+      const accepted = events.findLast((e) => e.type === "run.accepted");
+      if (accepted?.files) await promote(runDir, accepted.files as Record<string, string>);
+    }
     const reopen = opts.extendDeadlineMs !== undefined && state.terminal?.cause === "deadline";
     if (state.terminal && state.terminal.status !== "interrupted" && !reopen) {
       return result(runId, runDir, state.terminal.status, state, state.terminal.reason);
@@ -515,7 +520,8 @@ async function workOn(
     reviewed: { attemptId: string; content: string },
     claims: Claim[],
   ) {
-    const exported: Record<string, string> = {};
+    // Every body is built before anything is written.
+    const files: Record<string, string> = {};
     for (const [file, ref] of Object.entries(step.on.accept.export)) {
       let body: string;
       if (ref.endsWith(".claims")) {
@@ -531,10 +537,10 @@ async function workOn(
       } else {
         body = state.outputs.get(ref.slice(0, -".output".length))!.content;
       }
-      await writeAtomic(join(runDir, file), body);
-      exported[file] = sha256(body);
+      files[file] = body;
     }
-    await writeAtomic(join(runDir, "brief.md"), inputs.brief);
+    const exported = digestsOf(files);
+    files["brief.md"] = inputs.brief;
     const acceptance = state.attempts.get(acceptanceId)!;
     const receipt = {
       runId,
@@ -555,22 +561,55 @@ async function workOn(
       bindings: opts.bindings,
       attempts: [...state.attempts.values()],
     };
-    // run.accepted is the commit point. If the process dies before it is
-    // journaled, resume re-validates the same decision and rewrites the
-    // exports, so a stale receipt on disk is never the record of acceptance.
-    await writeAtomic(join(runDir, "receipt.json"), JSON.stringify(receipt, null, 2) + "\n");
+    files["receipt.json"] = JSON.stringify(receipt, null, 2) + "\n";
+
+    // run.accepted is the commit point, so the exports are staged out of
+    // sight until it is journaled: a run folder never holds a receipt that
+    // says "accepted" for a run the journal has not accepted. If the process
+    // dies before the commit, resume re-validates the decision and stages
+    // again. If it dies after, resume finishes the move.
+    const staged = join(runDir, STAGED);
+    await rm(staged, { recursive: true, force: true });
+    await mkdir(staged);
+    for (const [file, body] of Object.entries(files)) await writeFile(join(staged, file), body);
+    const digests = digestsOf(files);
     await emit("run.accepted", {
       acceptance: acceptanceId,
       draftAttempt: reviewed.attemptId,
       draftSha256: receipt.accepted.sha256,
+      files: digests,
     });
+    await promote(runDir, digests);
   }
 }
 
-async function writeAtomic(path: string, body: string) {
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, body);
-  await rename(tmp, path);
+const STAGED = ".staged";
+
+function digestsOf(files: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(files).map(([file, body]) => [file, sha256(body)]));
+}
+
+/**
+ * Move the staged exports of an accepted run into its folder. `files` is what
+ * run.accepted journaled, file name -> sha256. Safe to repeat: a file that has
+ * already been moved is skipped, and once nothing is staged it does nothing.
+ */
+async function promote(runDir: string, files: Record<string, string>) {
+  const staged = join(runDir, STAGED);
+  for (const [file, digest] of Object.entries(files)) {
+    let body: string;
+    try {
+      body = await readFile(join(staged, file), "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw err;
+    }
+    if (sha256(body) !== digest) {
+      throw new Error(`${file}: the staged export does not match the digest journaled in run.accepted`);
+    }
+    await rename(join(staged, file), join(runDir, file));
+  }
+  await rm(staged, { recursive: true, force: true });
 }
 
 /** The run.started event of an existing run: what the run was started with. */
