@@ -1,0 +1,20 @@
+# Demo roster for the offline preview and `npm run demo`.
+#
+# The scripted executor stands in for these three familiars. None of them is
+# contacted, and this file is never read for a live run: `npm start` and
+# `npm run preview:live` read your own roster at $COVEN_HOME/familiars.toml.
+
+[[familiar]]
+id = "sage"
+display_name = "Sage"
+role = "Research familiar"
+
+[[familiar]]
+id = "charm"
+display_name = "Charm"
+role = "Social / Comms"
+
+[[familiar]]
+id = "nova"
+display_name = "Nova"
+role = "Queen / Orchestrator"

@@ -1,0 +1,8 @@
+{
+  "harness": "claude",
+  "capabilities": {
+    "source-review": "sage",
+    "editorial-writing": "charm",
+    "coordination": "nova"
+  }
+}

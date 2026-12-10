@@ -1,0 +1,49 @@
+name: article-harness
+
+on:
+  pull_request:
+    paths:
+      - "starters/article-harness/**"
+      - ".github/workflows/article-harness.yml"
+  push:
+    branches: [main]
+    paths:
+      - "starters/article-harness/**"
+      - ".github/workflows/article-harness.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: article-harness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: test and typecheck (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.18 is the floor in package.json "engines"; 24 is what the starter was built on.
+        node: ["22.18", "24"]
+    defaults:
+      run:
+        working-directory: starters/article-harness
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: starters/article-harness/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Offline preview and demo on a machine with no Coven
+        run: npm run preview && npm run demo
+        env:
+          COVEN_HOME: ${{ runner.temp }}/no-coven-here
