@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import workflow from "../src/workflow.ts";
-import { runWorkflow } from "../src/host/runner.ts";
-import { checkClaims, sha256 } from "../src/host/validate.ts";
+import { runWorkflow } from "../src/run.ts";
+import { checkClaims } from "../src/policy.ts";
+import { sha256 } from "../../../shared/host/validate.ts";
 import { BINDINGS, events, readJson, scratchRoot, scripted } from "./helpers.ts";
 
 test("desktop: the 'any device' overclaim is sent back and the revision is accepted", async () => {

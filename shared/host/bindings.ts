@@ -102,12 +102,7 @@ export interface Preview {
 /** Compute the start order. Decide steps run after everything they read. */
 export function planWaves(wf: Workflow): string[][] {
   // Same read names the runner accepts: inputs, "sources", "source:<id>", "<step>.output".
-  const inputNames = new Set([
-    "brief",
-    "rubric",
-    "sources",
-    ...Object.keys(wf.inputs.sources).map((id) => `source:${id}`),
-  ]);
+  const inputNames = new Set([...Object.keys(wf.inputs), ...Object.keys(wf.groups ?? {})]);
   for (const [id, step] of Object.entries(wf.steps)) {
     for (const r of step.reads) {
       const ok = inputNames.has(r) || (r.endsWith(".output") && r.slice(0, -".output".length) in wf.steps);
@@ -134,7 +129,7 @@ export function planWaves(wf: Workflow): string[][] {
 }
 
 /** Files the host writes into a run folder itself. An export may not take one of these names. */
-const HOST_FILES = new Set(["receipt.json", "brief.md", "events.jsonl", "run.lock"]);
+const HOST_FILES = new Set(["receipt.json", "events.jsonl", "run.lock", "inputs", "attempts"]);
 
 /** The export that carries the work a decide step accepts: its file name. */
 export function reviewedExport(step: DecideStep): string | undefined {
@@ -150,6 +145,21 @@ export function reviewedExport(step: DecideStep): string | undefined {
  */
 export function validateWorkflow(wf: Workflow): string[] {
   const problems: string[] = [];
+  for (const [key, path] of Object.entries(wf.inputs)) {
+    if (!key || key.endsWith(".output") || !path.split("/").every(part => /^[\w.-]+$/.test(part) && part !== "." && part !== "..")) {
+      problems.push(`Invalid input name or relative path: ${key} (${path}).`);
+    }
+  }
+  for (const [group, keys] of Object.entries(wf.groups ?? {})) {
+    if (Object.hasOwn(wf.inputs, group) || group.endsWith(".output") || !keys.every(key => Object.hasOwn(wf.inputs, key))) {
+      problems.push(`Invalid input group "${group}".`);
+    }
+  }
+  for (const [file, key] of Object.entries(wf.inputExports ?? {})) {
+    if (!/^[A-Za-z0-9][\w.-]*$/.test(file) || HOST_FILES.has(file) || !Object.hasOwn(wf.inputs, key)) {
+      problems.push(`Invalid input export "${file}" from "${key}".`);
+    }
+  }
   const isStepOutput = (ref: string) =>
     ref.endsWith(".output") && Object.hasOwn(wf.steps, ref.slice(0, -".output".length));
 
@@ -173,12 +183,12 @@ export function validateWorkflow(wf: Workflow): string[] {
 
     const exports = Object.entries(step.on.accept.export);
     for (const [file, ref] of exports) {
-      if (!/^[A-Za-z0-9][\w.-]*$/.test(file) || HOST_FILES.has(file)) {
+      if (!/^[A-Za-z0-9][\w.-]*$/.test(file) || (HOST_FILES.has(file) || Object.hasOwn(wf.inputExports ?? {}, file))) {
         problems.push(`${id}: export name "${file}" must be a plain file name that the host does not write itself.`);
       }
-      if (ref === `${id}.claims`) continue;
+      if (wf.decisionExports?.some(key => ref === `${id}.${key}`)) continue;
       if (!isStepOutput(ref)) {
-        problems.push(`${id}: export "${file}" refers to "${ref}", which is not a step output or "${id}.claims".`);
+        problems.push(`${id}: export "${file}" refers to "${ref}", which is not a step output or decision evidence.`);
       } else if (!step.reads.includes(ref)) {
         // Only what the decide step read is certain to exist, and to be what it accepted.
         problems.push(`${id}: exports "${ref}" without reading it. Add it to the step's reads.`);
@@ -236,7 +246,6 @@ export function preview(
     problems.push((err as Error).message);
   }
 
-  const sources = Object.values(wf.inputs.sources);
   return {
     ok: problems.length === 0,
     bindings,
@@ -244,7 +253,7 @@ export function preview(
     waves,
     limits: wf.limits,
     effects: [
-      `read ${[wf.inputs.brief, wf.inputs.rubric, ...sources].join(", ")}`,
+      `read ${Object.values(wf.inputs).join(", ")}`,
       "write runs/<run-id>/ (local only)",
     ],
   };

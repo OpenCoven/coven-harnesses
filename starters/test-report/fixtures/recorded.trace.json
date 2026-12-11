@@ -1,0 +1,9 @@
+{
+  "steps": {
+    "summarize": [{ "output": [
+      {"id":"render-mobile-summary","outcome":"failed"},
+      {"id":"resume-completed-attempt","outcome":"passed"}
+    ] }],
+    "verify": [{ "output": {"decision":"accept","findings":[]} }]
+  }
+}

@@ -1,7 +1,7 @@
 // The domain workflow. This file and rubric.md are the extension points for a
 // new domain. Capabilities are resolved to familiars in the operator's Coven
 // at preview time; this file never names a familiar.
-import type { Workflow } from "./host/types.ts";
+import type { Workflow } from "../../../shared/host/types.ts";
 
 export default {
   name: "article-harness",
@@ -9,11 +9,12 @@ export default {
   inputs: {
     brief: "brief.md",
     rubric: "rubric.md",
-    sources: {
-      "desktop-release": "sources/desktop-release.md",
-      "mobile-roadmap": "sources/mobile-roadmap.md",
-    },
+    "source:desktop-release": "sources/desktop-release.md",
+    "source:mobile-roadmap": "sources/mobile-roadmap.md",
   },
+  groups: { sources: ["source:desktop-release", "source:mobile-roadmap"] },
+  decisionExports: ["claims"],
+  inputExports: { "brief.md": "brief" },
 
   steps: {
     checkSources: {

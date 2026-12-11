@@ -4,10 +4,26 @@ Harnesses compatible with the OpenCoven substrate.
 
 A harness turns a domain brief into a recoverable run across familiars. The domain declares the *capabilities* it needs. The operator's Coven decides *which* familiars do the work. A shared host owns IDs, attempts, receipts, recovery and acceptance checks.
 
+## Build a harness
+
+For a domain workflow, copy the standalone test-report example and preview it from the new directory. Node 22.18 or later runs the shared host directly.
+
+```sh
+node harness.mjs create test-report ../my-harness
+cd ../my-harness
+node harness.mjs preview test-report --json
+node harness.mjs verify test-report
+```
+
+The verifier checks every case ID and outcome before accepting the report. Its JSON result names the run directory, artifact and digest. Edit the domain files listed in [the builder guide](AGENTS.md).
+
+For a new executable that Coven launches, define a runtime manifest, validate it with `conjure validate`, and probe the binary with `conjure test`. The schema and registry are owned by [coven-runtimes](https://github.com/OpenCoven/coven-runtimes).
+
 ## Starters
 
 | Starter | What it shows | Status |
 |---|---|---|
+| [`starters/test-report`](starters/test-report) | One familiar reports recorded outcomes and the host verifies every case | Offline reference |
 | [`starters/article-harness`](starters/article-harness) | Source review and drafting run in parallel; a coordinator sends work back for revision and accepts only claims traced to verbatim sources | v0.1: offline demo and tests verified; live `coven run` dispatch verified three times, including an isolated-home kill and resume and a shared-home run |
 
 ```sh

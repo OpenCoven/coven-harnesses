@@ -9,13 +9,14 @@
 import { appendFile, copyFile, mkdir, readFile, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
-import { checkClaims, parseDecision, sha256, workflowDigest } from "./validate.ts";
+import { parseDecision, sha256, workflowDigest } from "./validate.ts";
 import { planWaves, reviewedExport, validateWorkflow } from "./bindings.ts";
 import { isDecideStep } from "./types.ts";
 import type {
   Assignment,
   AttemptRecord,
-  Claim,
+  AcceptancePolicy,
+  Decision,
   DecideStep,
   Executor,
   RunResult,
@@ -27,6 +28,7 @@ export interface RunOptions {
   /** Directory the workflow's input paths are relative to. */
   root: string;
   workflow: Workflow;
+  policy: AcceptancePolicy;
   /** Capability -> familiar id, already validated by preview(). */
   bindings: Record<string, string>;
   executor: Executor;
@@ -59,12 +61,6 @@ const EFFECTS = ["read the supplied inputs", "return text to the host"];
 export function newRunId(): string {
   const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
   return `run-${stamp}-${randomBytes(3).toString("hex")}`;
-}
-
-function inputPaths(wf: Workflow): Record<string, string> {
-  const paths: Record<string, string> = { brief: wf.inputs.brief, rubric: wf.inputs.rubric };
-  for (const [id, p] of Object.entries(wf.inputs.sources)) paths[`source:${id}`] = p;
-  return paths;
 }
 
 function emptyState(): State {
@@ -164,7 +160,8 @@ async function workOn(
   const wf = opts.workflow;
   const journal = join(runDir, "events.jsonl");
   const signal = opts.signal ?? new AbortController().signal;
-  const paths = inputPaths(wf);
+  const paths = wf.inputs;
+  const digest = workflowDigest({workflow: wf, policy: opts.policy.version});
   const state = emptyState();
 
   // Appends are queued, so events reach the journal in the order they were
@@ -205,7 +202,7 @@ async function workOn(
         `${runId}: the journal records no workflow digest, so the run was started by an older version of this starter and cannot be checked. Start a new run.`,
       );
     }
-    if (started.workflowDigest !== workflowDigest(wf)) {
+    if (started.workflowDigest !== digest && started.workflowDigest !== opts.policy.legacyDigest?.(wf)) {
       throw new Error(`${runId}: the workflow changed since the run started. Restore src/workflow.ts or start a new run.`);
     }
     deadlineMs = started.deadlineMs;
@@ -280,7 +277,7 @@ async function workOn(
       await emit("run.started", {
         runId,
         workflow: wf.name,
-        workflowDigest: workflowDigest(wf),
+        workflowDigest: digest,
         deadlineMs,
         executor: opts.executor.name,
         bindings: opts.bindings,
@@ -302,9 +299,6 @@ async function workOn(
       }
     }
   }
-  const sources: Record<string, string> = {};
-  for (const id of Object.keys(wf.inputs.sources)) sources[id] = inputs[`source:${id}`];
-
   // The time budget belongs to the run, not to each process that works on it.
   // (A timer cannot be set further ahead than 2^31-1 ms; the loop checks the clock too.)
   const deadlineSignal = AbortSignal.timeout(Math.min(2 ** 31 - 1, Math.max(0, deadline - Date.now())));
@@ -386,15 +380,15 @@ async function workOn(
   function readsSatisfied(id: string): boolean {
     return wf.steps[id].reads.every((r) => {
       if (r.endsWith(".output")) return state.outputs.has(r.slice(0, -".output".length));
-      return r === "sources" || r === "brief" || r === "rubric" || (r.startsWith("source:") && r in inputs);
+      return Object.hasOwn(inputs, r) || Object.hasOwn(wf.groups ?? {}, r);
     });
   }
 
   function gatherReads(id: string): Record<string, string> {
     const got: Record<string, string> = {};
     for (const r of wf.steps[id].reads) {
-      if (r === "sources") {
-        for (const sid of Object.keys(sources)) got[`source:${sid}`] = sources[sid];
+      if (wf.groups && Object.hasOwn(wf.groups, r)) {
+        for (const key of wf.groups[r]) got[key] = inputs[key];
       } else if (r.endsWith(".output")) {
         got[r] = state.outputs.get(r.slice(0, -".output".length))!.content;
       } else {
@@ -426,7 +420,7 @@ async function workOn(
       capability: step.capability,
       familiar,
       kind: isDecideStep(step) ? "decide" : "produce",
-      instruction: isDecideStep(step) ? step.decide : step.produce,
+      instruction: isDecideStep(step) ? [step.decide, opts.policy.decisionInstructions].filter(Boolean).join("\n") : step.produce,
       inputs: read,
       allowedEffects: EFFECTS,
     };
@@ -452,6 +446,7 @@ async function workOn(
     let d;
     try {
       d = parseDecision(out.content);
+      opts.policy.validateDecision?.(d);
     } catch (err) {
       const reason = `${out.attemptId}: ${(err as Error).message}`;
       state.decided.add(out.attemptId);
@@ -498,8 +493,12 @@ async function workOn(
 
     // accept: the host verifies traceability before recording acceptance.
     state.decided.add(out.attemptId);
-    const draft = reviewed?.content ?? "";
-    const problems = checkClaims(draft, d.claims, sources);
+    let problems: string[];
+    try {
+      problems = opts.policy.verify(inputs, reviewed!.content, d);
+    } catch (err) {
+      problems = [(err as Error).message];
+    }
     if (problems.length) {
       await emit("acceptance.refused", { attemptId: out.attemptId, reviewed: reviewed?.attemptId, problems });
       const reason = `acceptance refused: ${problems.join("; ")}`;
@@ -513,7 +512,7 @@ async function workOn(
       findings: d.findings,
       reviewed: reviewed?.attemptId,
     });
-    await exportAccepted(step, out.attemptId, reviewed!, d.claims);
+    await exportAccepted(step, out.attemptId, reviewed!, d);
     state.terminal = { status: "accepted" };
   }
 
@@ -521,29 +520,23 @@ async function workOn(
     step: DecideStep,
     acceptanceId: string,
     reviewed: { attemptId: string; content: string },
-    claims: Claim[],
+    decision: Decision,
   ) {
     // Every body is built before anything is written.
     const files: Record<string, string> = {};
     for (const [file, ref] of Object.entries(step.on.accept.export)) {
       let body: string;
-      if (ref.endsWith(".claims")) {
-        body = JSON.stringify(
-          {
-            draftAttempt: reviewed.attemptId,
-            sources: Object.fromEntries(Object.entries(sources).map(([k, v]) => [k, sha256(v)])),
-            claims,
-          },
-          null,
-          2,
-        ) + "\n";
+      if (!ref.endsWith(".output")) {
+        if (!opts.policy.evidence) throw new Error(`no evidence renderer for ${ref}`);
+        body = opts.policy.evidence(ref.slice(ref.lastIndexOf(".") + 1), inputs, reviewed.attemptId, decision);
       } else {
         body = state.outputs.get(ref.slice(0, -".output".length))!.content;
       }
       files[file] = body;
     }
     const exported = digestsOf(files);
-    files["brief.md"] = inputs.brief;
+    for (const [file, key] of Object.entries(wf.inputExports ?? {})) files[file] = inputs[key];
+    const domain = opts.policy.receipt?.(inputs);
     const acceptance = state.attempts.get(acceptanceId)!;
     const receipt = {
       runId,
@@ -552,13 +545,13 @@ async function workOn(
       startedAt,
       acceptedAt: new Date().toISOString(),
       executor: opts.executor.name,
-      brief: { path: "brief.md", sha256: sha256(inputs.brief) },
+      ...domain?.metadata,
       accepted: { artifact: reviewedExport(step), attemptId: reviewed.attemptId, sha256: sha256(reviewed.content) },
       acceptance: {
         attemptId: acceptanceId,
         familiar: acceptance.familiar,
         reviewed: reviewed.attemptId,
-        rubricSha256: sha256(inputs.rubric),
+        ...domain?.acceptance,
       },
       exports: exported,
       bindings: opts.bindings,
@@ -578,8 +571,8 @@ async function workOn(
     const digests = digestsOf(files);
     await emit("run.accepted", {
       acceptance: acceptanceId,
-      draftAttempt: reviewed.attemptId,
-      draftSha256: receipt.accepted.sha256,
+      artifactAttempt: reviewed.attemptId,
+      artifactSha256: receipt.accepted.sha256,
       files: digests,
     });
     await promote(runDir, digests);

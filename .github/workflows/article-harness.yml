@@ -3,12 +3,20 @@ name: article-harness
 on:
   pull_request:
     paths:
-      - "starters/article-harness/**"
+      - "starters/**"
+      - "shared/**"
+      - "package.json"
+      - "harness.mjs"
+      - "AGENTS.md"
       - ".github/workflows/article-harness.yml"
   push:
     branches: [main]
     paths:
-      - "starters/article-harness/**"
+      - "starters/**"
+      - "shared/**"
+      - "package.json"
+      - "harness.mjs"
+      - "AGENTS.md"
       - ".github/workflows/article-harness.yml"
 
 permissions:
@@ -47,3 +55,11 @@ jobs:
         run: npm run preview && npm run demo
         env:
           COVEN_HOME: ${{ runner.temp }}/no-coven-here
+      - name: Verify a standalone test-report starter
+        working-directory: .
+        run: |
+          node harness.mjs create test-report "$RUNNER_TEMP/report-project"
+          cd "$RUNNER_TEMP/report-project"
+          node harness.mjs preview test-report --json
+          node --test 'starters/test-report/tests/*.test.ts'
+          node harness.mjs verify test-report
