@@ -57,6 +57,7 @@ export interface Decision {
 
 export interface AcceptancePolicy {
   version: string;
+  requiresTextOnly?: boolean;
   decisionInstructions?: string;
   validateDecision?(decision: Decision): void;
   verify(inputs: Record<string, string>, artifact: string, decision: Decision): string[];

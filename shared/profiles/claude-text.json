@@ -1,0 +1,53 @@
+{
+  "adapters": [
+    {
+      "id": "claude-text",
+      "version": "1.0.0",
+      "label": "Claude Code (text only)",
+      "executable": "claude",
+      "interactive_prompt_prefix_args": [
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--tools",
+        ""
+      ],
+      "non_interactive_prompt_prefix_args": [
+        "--print",
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--tools",
+        ""
+      ],
+      "install_hint": "Install Claude Code and authenticate it before selecting the text-only adapter.",
+      "system_prompt_flag": "--append-system-prompt",
+      "capabilities": {
+        "stream": true,
+        "preassigned_session_id": true
+      },
+      "sandbox": {
+        "flag": "--permission-mode",
+        "full": "bypassPermissions",
+        "read_only": "plan"
+      },
+      "stream_args": {
+        "prefix_args": [
+          "--print",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--safe-mode",
+          "--strict-mcp-config",
+          "--disable-slash-commands",
+          "--tools",
+          ""
+        ],
+        "session_id_flag": "--session-id",
+        "resume_flag": "--resume"
+      }
+    }
+  ]
+}

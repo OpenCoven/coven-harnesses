@@ -797,3 +797,22 @@ test("normalized engine output needs successful terminal evidence", async () => 
   assert.equal(parseCovenResult(partial + '\n{"type":"result","is_error":true}'), null);
   assert.equal(parseCovenResult('{"type":"output","text":"terminal noise"}\n' + frames[2]), null);
 });
+
+test("Coven's status-only trailer confirms the native result for the same session", () => {
+  const result = {type:"result", subtype:"success", session_id:"s1", is_error:false};
+  const stream = (trailer: unknown) => [JSON.stringify({...result, result:"response"}), JSON.stringify(trailer)].join("\n");
+  assert.deepEqual(parseCovenResult(stream(result)), {text:"response", sessionId:"s1"});
+  assert.equal(parseCovenResult(stream({...result, is_error:true})), null);
+  assert.equal(parseCovenResult(stream({...result, session_id:"s2"})), null);
+  assert.equal(parseCovenResult(stream({...result, result:"different turn"})), null);
+});
+
+test("text-only runs need a native plan confirmation with no available tools", () => {
+  const init = {type:"system", subtype:"init", tools:[], permissionMode:"plan", session_id:"s1"};
+  const end = {type:"result", subtype:"success", result:"report", session_id:"s1"};
+  const stream = (...frames: unknown[]) => frames.map(f => JSON.stringify(f)).join("\n");
+  assert.equal(parseCovenResult(stream(init, end), true)?.text, "report");
+  assert.equal(parseCovenResult(stream(end), true), null);
+  assert.equal(parseCovenResult(stream({...init, tools:["Write"]}, end), true), null);
+  assert.equal(parseCovenResult(stream({...init, permissionMode:"default"}, end), true), null);
+});

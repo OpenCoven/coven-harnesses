@@ -1,3 +1,4 @@
+import { qualifyTextOnly } from "./host/qualification.ts";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -116,9 +117,16 @@ export async function starterCLI(root: URL, workflow: Workflow, policy: Acceptan
     const roster = await tryRoster(rosterPath);
     const binding = await loadBindings(resolve(values.bindings!));
     const p = preview(workflow, roster, binding);
+    const runtime = executorName === "coven" && p.ok && policy.requiresTextOnly
+      ? await qualifyTextOnly(binding.harness ?? "claude")
+      : undefined;
+    if (runtime && !runtime.ok) {
+      p.problems.push(runtime.message);
+      p.ok = false;
+    }
 
     if (command === "preview") {
-      if (values.json) { console.log(JSON.stringify(p)); return p.ok ? 0 : 1; }
+      if (values.json) { console.log(JSON.stringify({...p, runtime})); return p.ok ? 0 : 1; }
       console.log(formatPreview(workflow, p));
       const note = rosterPath === DEMO_ROSTER ? " (bundled demo roster)" : "";
       console.log(`\nRoster: ${roster ? rosterPath + note : `not found at ${rosterPath}`}`);
@@ -130,14 +138,14 @@ export async function starterCLI(root: URL, workflow: Workflow, policy: Acceptan
 
     if (command !== "run") throw new Error(`unknown command "${command}"`);
     if (!p.ok) {
-      if (values.json) console.log(JSON.stringify(p));
+      if (values.json) console.log(JSON.stringify({...p, runtime}));
       else console.error(formatPreview(workflow, p));
       return 1;
     }
 
     let executor: Executor;
     if (executorName === "scripted") executor = await scriptedFor();
-    else executor = new CovenExecutor({ harness: binding.harness ?? "claude", cwd: ROOT });
+    else executor = new CovenExecutor({ harness: binding.harness ?? "claude", cwd: ROOT, requireTextOnly: policy.requiresTextOnly });
 
     const controller = new AbortController();
     process.once("SIGINT", () => {
