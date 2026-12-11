@@ -123,6 +123,7 @@ export interface CovenExecutorOptions {
   cwd: string;
   /** Override the CLI binary, e.g. for tests. */
   bin?: string;
+  requireTextOnly?: boolean;
 }
 
 export class CovenExecutor implements Executor {
@@ -177,7 +178,7 @@ export class CovenExecutor implements Executor {
       child.stderr.on("data", (chunk: string) => (stderr += chunk));
       child.on("error", reject);
       child.on("close", (code) => {
-        const text = parseCovenResult(stdout);
+        const text = parseCovenResult(stdout, this.opts.requireTextOnly);
         if (code === 0 && text !== null) resolve(text);
         else reject(new Error(`coven run exited ${code}: ${(stderr || stdout).trim().slice(-400)}`));
       });
@@ -190,11 +191,12 @@ export function extractResult(jsonl: string): string | null {
   return parseCovenResult(jsonl)?.text ?? null;
 }
 
-export function parseCovenResult(jsonl: string): ExecutionOutput | null {
+export function parseCovenResult(jsonl: string, requireTextOnly = false): ExecutionOutput | null {
   let assistant: string | undefined;
   let sessionId: string | undefined;
   let terminal: ExecutionOutput | null = null;
   let ended = false;
+  let confirmedTextOnly = false;
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
     let event;
@@ -203,10 +205,22 @@ export function parseCovenResult(jsonl: string): ExecutionOutput | null {
     } catch {
       return null;
     }
-    if (!event || ended) return null;
+    if (!event) return null;
+    // Coven may append its own successful session receipt after the native
+    // result. It confirms that turn only if it names the same session.
+    if (ended) {
+      if (terminal && sessionId && event.session_id === sessionId &&
+          event.type === "result" && event.subtype === "success" &&
+          event.is_error === false && event.result === undefined) continue;
+      return null;
+    }
     if (typeof event.session_id === "string") {
       if (sessionId && sessionId !== event.session_id) return null;
       sessionId = event.session_id;
+    }
+    if (requireTextOnly && event.type === "system" && event.subtype === "init") {
+      if (!Array.isArray(event.tools) || event.tools.length !== 0) return null;
+      if (event.permissionMode === "plan") confirmedTextOnly = true;
     }
     if (event.type === "assistant" && Array.isArray(event.message?.content)) {
       const blocks = event.message.content.filter((b: {type?: string; text?: string} | null) => b?.type === "text" && typeof b.text === "string");
@@ -220,5 +234,5 @@ export function parseCovenResult(jsonl: string): ExecutionOutput | null {
       if (text?.trim()) terminal = { text, sessionId };
     }
   }
-  return terminal;
+  return requireTextOnly && !confirmedTextOnly ? null : terminal;
 }
