@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import type { Assignment, Executor } from "./types.ts";
+import type { Assignment, ExecutionOutput, Executor } from "./types.ts";
 
 // ---------------------------------------------------------------------------
 // Scripted executor: replays a recorded trace. Used by tests and by the
@@ -136,7 +136,7 @@ export class CovenExecutor implements Executor {
     this.name = `coven:${opts.harness}`;
   }
 
-  execute(a: Assignment, signal: AbortSignal): Promise<string> {
+  execute(a: Assignment, signal: AbortSignal): Promise<ExecutionOutput> {
     const prompt = buildPrompt(a);
     const bytes = Buffer.byteLength(prompt);
     if (bytes > MAX_PROMPT_BYTES) {
@@ -179,7 +179,7 @@ export class CovenExecutor implements Executor {
       child.stderr.on("data", (chunk: string) => (stderr += chunk));
       child.on("error", reject);
       child.on("close", (code) => {
-        const text = extractResult(stdout);
+        const text = parseCovenResult(stdout);
         if (code === 0 && text !== null) resolve(text);
         else reject(new Error(`coven run exited ${code}: ${(stderr || stdout).trim().slice(-400)}`));
       });
@@ -189,15 +189,38 @@ export class CovenExecutor implements Executor {
 
 /** Pull the final result text out of `coven run --stream-json` output. */
 export function extractResult(jsonl: string): string | null {
-  let last: string | null = null;
+  return parseCovenResult(jsonl)?.text ?? null;
+}
+
+export function parseCovenResult(jsonl: string): ExecutionOutput | null {
+  let assistant: string | undefined;
+  let sessionId: string | undefined;
+  let terminal: ExecutionOutput | null = null;
+  let ended = false;
   for (const line of jsonl.split("\n")) {
-    if (!line.trim().startsWith("{")) continue;
+    if (!line.trim()) continue;
+    let event;
     try {
-      const ev = JSON.parse(line) as { type?: string; result?: unknown; is_error?: boolean };
-      if (ev.type === "result" && typeof ev.result === "string" && !ev.is_error) last = ev.result;
+      event = JSON.parse(line);
     } catch {
-      // ignore non-JSON lines
+      return null;
+    }
+    if (!event || ended) return null;
+    if (typeof event.session_id === "string") {
+      if (sessionId && sessionId !== event.session_id) return null;
+      sessionId = event.session_id;
+    }
+    if (event.type === "assistant" && Array.isArray(event.message?.content)) {
+      const blocks = event.message.content.filter((b: {type?: string; text?: string} | null) => b?.type === "text" && typeof b.text === "string");
+      assistant = blocks.map((b: {text: string}) => b.text).join("");
+    }
+    if (event.type === "result") {
+      ended = true;
+      if (event.is_error === true || (event.subtype !== undefined && event.subtype !== "success")) return null;
+      if (event.subtype !== "success" && event.is_error !== false) return null;
+      const text = typeof event.result === "string" ? event.result : assistant;
+      if (text?.trim()) terminal = { text, sessionId };
     }
   }
-  return last;
+  return terminal;
 }

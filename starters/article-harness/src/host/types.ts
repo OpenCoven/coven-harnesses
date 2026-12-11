@@ -84,9 +84,14 @@ export interface Assignment {
   allowedEffects: string[];
 }
 
+export interface ExecutionOutput {
+  text: string;
+  sessionId?: string;
+}
+
 export interface Executor {
   readonly name: string;
-  execute(assignment: Assignment, signal: AbortSignal): Promise<string>;
+  execute(assignment: Assignment, signal: AbortSignal): Promise<string | ExecutionOutput>;
 }
 
 export type RunStatus =
@@ -103,6 +108,7 @@ export interface AttemptRecord {
   /** Name -> sha256 of every input this attempt read. */
   read: Record<string, string>;
   outputDigest?: string;
+  sessionId?: string;
   status: "dispatched" | "completed" | "failed" | "abandoned";
 }
 

@@ -1,0 +1,1 @@
+The stream fixture is copied byte-for-byte from [Coven's engine contract fixture at 234f561](https://github.com/OpenCoven/coven/blob/234f561df45f8c192f272f5f746542bf10cb6de3/crates/coven-cli/tests/fixtures/engine/basic.stream.jsonl). It exercises response extraction and session correlation. Domain acceptance runs separately.

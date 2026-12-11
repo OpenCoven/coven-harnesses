@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import workflow from "../src/workflow.ts";
 import { parseRoster, preview } from "../src/host/bindings.ts";
-import { CovenExecutor, MAX_PROMPT_BYTES, ScriptedExecutor, buildPrompt, extractResult } from "../src/host/executors.ts";
+import { CovenExecutor, MAX_PROMPT_BYTES, ScriptedExecutor, buildPrompt, extractResult, parseCovenResult } from "../src/host/executors.ts";
 import type { Trace } from "../src/host/executors.ts";
 import { parseJournal, runWorkflow } from "../src/host/runner.ts";
 import type { Workflow } from "../src/host/types.ts";
@@ -446,7 +446,7 @@ process.stdout.write(line.subarray(0, cut), () => setTimeout(() => process.stdou
     },
     new AbortController().signal,
   );
-  assert.equal(out, text);
+  assert.equal(out.text, text);
 
   const argv = JSON.parse(await readFile(join(dir, "argv.json"), "utf8")) as string[];
   assert.deepEqual(argv.slice(0, 7), ["run", "claude", "--familiar", "charm", "--permission", "read-only", "--stream-json"]);
@@ -785,4 +785,15 @@ id = "not-a-familiar"
     { id: "nova", displayName: 'No"va', role: "Queen # Orchestrator" },
     { id: "sage", displayName: "C:\\sage", role: undefined },
   ]);
+});
+
+test("normalized engine output needs successful terminal evidence", async () => {
+  const raw = await readFile(new URL("../fixtures/coven/basic.stream.jsonl", import.meta.url), "utf8");
+  const frames = raw.trim().split("\n");
+  const assistant = JSON.parse(frames[1]);
+  assert.deepEqual(parseCovenResult(raw), {text: assistant.message.content[0].text, sessionId: "fixture-session"});
+  const partial = frames.slice(0, -1).join("\n");
+  assert.equal(parseCovenResult(partial), null);
+  assert.equal(parseCovenResult(partial + '\n{"type":"result","is_error":true}'), null);
+  assert.equal(parseCovenResult('{"type":"output","text":"terminal noise"}\n' + frames[2]), null);
 });
