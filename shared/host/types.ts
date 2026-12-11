@@ -31,12 +31,10 @@ export type Step = ProduceStep | DecideStep;
 
 export interface Workflow {
   name: string;
-  inputs: {
-    brief: string;
-    rubric: string;
-    /** Source id -> path. Claims cite these ids. */
-    sources: Readonly<Record<string, string>>;
-  };
+  inputs: Readonly<Record<string, string>>;
+  groups?: Readonly<Record<string, readonly string[]>>;
+  decisionExports?: readonly string[];
+  inputExports?: Readonly<Record<string, string>>;
   steps: Readonly<Record<string, Step>>;
   limits: {
     /** Maximum assignments in flight at once. */
@@ -50,18 +48,21 @@ export function isDecideStep(step: Step): step is DecideStep {
   return "decide" in step;
 }
 
-/** A claim in the accepted draft, linked to a verbatim source passage. */
-export interface Claim {
-  text: string;
-  sourceId: string;
-  quote: string;
-}
-
 /** The structured output every decide step must return. */
 export interface Decision {
   decision: "accept" | "requestChanges";
   findings: string[];
-  claims: Claim[];
+  [key: string]: unknown;
+}
+
+export interface AcceptancePolicy {
+  version: string;
+  decisionInstructions?: string;
+  validateDecision?(decision: Decision): void;
+  verify(inputs: Record<string, string>, artifact: string, decision: Decision): string[];
+  evidence?(key: string, inputs: Record<string, string>, attemptId: string, decision: Decision): string;
+  receipt?(inputs: Record<string, string>): { metadata: object; acceptance: object };
+  legacyDigest?(workflow: Workflow): string | undefined;
 }
 
 /** What the host hands to an executor for one attempt. */

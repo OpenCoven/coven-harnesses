@@ -1,0 +1,4 @@
+[
+  { "id": "resume-completed-attempt", "outcome": "passed" },
+  { "id": "render-mobile-summary", "outcome": "failed" }
+]

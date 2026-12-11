@@ -2,8 +2,8 @@ import { cp, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ScriptedExecutor } from "../src/host/executors.ts";
-import type { Trace } from "../src/host/executors.ts";
+import { ScriptedExecutor } from "../../../shared/host/executors.ts";
+import type { Trace } from "../../../shared/host/executors.ts";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

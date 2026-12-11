@@ -104,10 +104,8 @@ export function buildPrompt(a: Assignment): string {
     parts.push(
       "## Output contract",
       "Reply with a single ```json block:",
-      '{ "decision": "accept" | "requestChanges", "findings": string[], "claims": [{ "text": string, "sourceId": string, "quote": string }] }',
-      "- findings: one actionable item per problem; empty when accepting.",
-      "- claims: required when accepting. text must appear verbatim in the draft; quote must appear verbatim in the cited source.",
-      "- Only accept if every quote actually supports its claim.",
+      '{ "decision": "accept" | "requestChanges", "findings": string[] }',
+      "Include the additional evidence fields required by the instruction.",
     );
   }
   return parts.join("\n");

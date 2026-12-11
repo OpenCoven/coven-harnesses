@@ -7,11 +7,11 @@ import { access, appendFile, chmod, mkdir, mkdtemp, readFile, rename, rm, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import workflow from "../src/workflow.ts";
-import { parseRoster, preview } from "../src/host/bindings.ts";
-import { CovenExecutor, MAX_PROMPT_BYTES, ScriptedExecutor, buildPrompt, extractResult, parseCovenResult } from "../src/host/executors.ts";
-import type { Trace } from "../src/host/executors.ts";
-import { parseJournal, runWorkflow } from "../src/host/runner.ts";
-import type { Workflow } from "../src/host/types.ts";
+import { parseRoster, preview } from "../../../shared/host/bindings.ts";
+import { CovenExecutor, MAX_PROMPT_BYTES, ScriptedExecutor, buildPrompt, extractResult, parseCovenResult } from "../../../shared/host/executors.ts";
+import type { Trace } from "../../../shared/host/executors.ts";
+import { parseJournal, runWorkflow } from "../src/run.ts";
+import type { Workflow } from "../../../shared/host/types.ts";
 import { BINDINGS, events, loadTrace, scratchRoot, scripted } from "./helpers.ts";
 
 const exists = (p: string) => access(p).then(() => true, () => false);

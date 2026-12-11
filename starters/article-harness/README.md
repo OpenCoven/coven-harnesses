@@ -50,7 +50,7 @@ article-harness/
 ├── src/
 │   ├── workflow.ts          # Domain: capabilities, reads, review loop, exports
 │   ├── cli.ts               # preview | run | show
-│   └── host/                # Shared host: binding, scheduling, journal, validation, executors
+│   └── policy.ts            # Article evidence, claim validation and receipt fields
 ├── fixtures/                # Recorded traces, copy and the demo roster for the offline demo and tests
 ├── tests/
 │   ├── article.test.ts      # Domain rule: desktop is available; mobile is planned
@@ -60,7 +60,7 @@ article-harness/
 └── tsconfig.json
 ```
 
-To build your own harness, change `brief.md`, `sources/`, `rubric.md` and `src/workflow.ts`. Leave `src/host/` alone. That's where IDs, attempts, recovery and the acceptance checks live, and the plan is for it to become a shared upstream package.
+To build your own harness, change `brief.md`, `sources/`, `rubric.md` and `src/workflow.ts`. Edit `src/policy.ts` to change mechanical acceptance. Both domains use the repository’s `shared/host/`. It owns IDs, attempts, recovery and receipt export.
 
 ## What a run produces
 
@@ -145,12 +145,12 @@ The starter reads the roster from `COVEN_HOME` and passes it on to `coven run`. 
 
 ## Status and limits
 
-- **Verified:** the offline demo, 37 tests and `tsc --strict` (TypeScript 5.9), locally on Node 24 and in CI on Node 22.18 and 24.
+- **Verified:** the offline demo, the article test suite and `tsc --strict` (TypeScript 5.9), locally on Node 24 and in CI on Node 22.18 and 24.
 - **Verified once, live:** on 2026-12-06 `node src/cli.ts run --executor coven` returned `run-20261206181200-3da724 accepted` (exit 0) with `COVEN_HOME` set to a writable copy holding `familiars.toml` and `config.toml`, and no daemon reachable. Five attempts ran as `coven run` sessions: `checkSources.a1` (sage), `draft.a1` (charm), `review.a1` (nova, requested changes), `draft.a2` (charm), `review.a2` (nova, accepted).
 - **Verified once, live, with a kill and a resume:** on 2026-12-10 (UTC) a `run --executor coven` process was stopped with `kill -9` while `review.a1` (nova) was in flight, in the same isolated-`COVEN_HOME` setup. `node src/cli.ts run --resume run-20261210011848-dde697`, with no `--executor`, took over the dead process's lock, journaled `review.a1` as abandoned, reused `checkSources.a1` (sage) and `draft.a1` (charm), dispatched `review.a2` (nova) and returned `accepted` (exit 0). The journal holds one `run.accepted` and the receipt names `coven:claude`.
 - **Verified once, live, against the shared home:** on 2026-12-11 `npm start`, run from the operator's terminal with `COVEN_HOME` unset and `coven daemon status` reporting the daemon running, returned `run-20261211163011-2ced8c accepted` in 36 seconds. Three attempts ran: `checkSources.a1` (sage), `draft.a1` (charm) and `review.a1` (nova, accepted the first draft). All three sessions are in the shared `~/.coven` ledger with the bound familiar, status `completed`, exit code 0, and the `run:` and `attempt:` labels. The receipt names `coven:claude`.
 - **Not yet verified:** cancel or the deadline during a live run, and a kill and resume against the shared home. Those paths are covered by the scripted executor only, apart from the isolated-home resume above.
-- **Local journal, not the ledger of record:** in a full deployment the Coven daemon ledger and Psyche own task and attempt semantics. `events.jsonl` is this starter's inspectable local export. When the Psyche protocol and the Familiar Contract publish pinned versions, `src/host/` should consume them rather than keep its own model.
+- **Local journal, not the ledger of record:** in a full deployment the Coven daemon ledger and Psyche own task and attempt semantics. `events.jsonl` is this starter's inspectable local export. When the Psyche protocol and the Familiar Contract publish pinned versions, `shared/host/` should consume them rather than keep its own model.
 - **Uncertain effects:** every assignment is read-only (`--permission read-only`), so an attempt with no recorded completion is safe to redispatch, and resume does exactly that. A domain that grants write or publish effects needs reconciliation before retrying; this starter doesn't provide it yet.
 - **Deadline:** the budget (20 minutes in `src/workflow.ts`) runs from `run.started` and is not reset on resume. It aborts attempts that are still in flight. Once it has passed, a resume is refused and changes nothing. `--extend-deadline <minutes>` adds time from now and is journaled as `run.deadline-extended`; it also reopens a run that ended on its deadline.
 - **Run lock:** `run.lock` is advisory and local to one machine. It stops a run being resumed twice by mistake. It does not coordinate processes on different machines sharing a folder.
