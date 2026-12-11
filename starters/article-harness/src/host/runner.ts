@@ -431,12 +431,14 @@ async function workOn(
       allowedEffects: EFFECTS,
     };
     try {
-      const output = await opts.executor.execute(assignment, attemptSignal);
+      const result = await opts.executor.execute(assignment, attemptSignal);
+      const output = typeof result === "string" ? result : result.text;
+      if (typeof result !== "string") rec.sessionId = result.sessionId;
       await writeFile(join(runDir, "attempts", `${attemptId}.out`), output);
       rec.status = "completed";
       rec.outputDigest = sha256(output);
       state.outputs.set(id, { attemptId, content: output });
-      await emit("attempt.completed", { attemptId, outputDigest: rec.outputDigest });
+      await emit("attempt.completed", { attemptId, outputDigest: rec.outputDigest, sessionId: rec.sessionId });
     } catch (err) {
       rec.status = "failed";
       await emit("attempt.failed", { attemptId, error: String((err as Error)?.message ?? err) });
@@ -719,6 +721,7 @@ async function replay(events: Event[], state: State, runDir: string, wf: Workflo
         const rec = state.attempts.get(attemptId)!;
         rec.status = "completed";
         rec.outputDigest = ev.outputDigest as string;
+        if (typeof ev.sessionId === "string") rec.sessionId = ev.sessionId;
         const content = await readFile(join(runDir, "attempts", `${attemptId}.out`), "utf8");
         if (sha256(content) !== rec.outputDigest) {
           throw new Error(`${attemptId}: stored output does not match its journaled digest`);

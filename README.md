@@ -8,7 +8,7 @@ A harness turns a domain brief into a recoverable run across familiars. The doma
 
 | Starter | What it shows | Status |
 |---|---|---|
-| [`starters/article-harness`](starters/article-harness) | Source review and drafting run in parallel; a coordinator sends work back for revision and accepts only claims traced to verbatim sources | v0.1: offline demo and tests verified; live `coven run` dispatch verified twice, once with a kill and a resume |
+| [`starters/article-harness`](starters/article-harness) | Source review and drafting run in parallel; a coordinator sends work back for revision and accepts only claims traced to verbatim sources | v0.1: offline demo and tests verified; live `coven run` dispatch verified three times, including an isolated-home kill and resume and a shared-home run |
 
 ```sh
 cd starters/article-harness
