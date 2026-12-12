@@ -2,6 +2,8 @@
 
 Use this command to test a two-step text-only starter with one producer and one reviewer on macOS or Linux. It runs real providers, consumes the operator’s quota and intentionally interrupts work. Normal tests and `shared/qualify.mjs` stay offline unless you explicitly select live evidence for inspection.
 
+For a provider-free test of daemon startup and restart, see [Verify native session recovery](native-recovery.md).
+
 ## Run a matrix
 
 Use Node 22.18 or newer. Create a fresh standalone copy from the checkout. For a report, substitute `test-report` for `inventory-variance`. The command reads the review, return step, capabilities and export names from the copied workflow.
