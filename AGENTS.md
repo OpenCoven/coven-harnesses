@@ -32,10 +32,10 @@ For a workflow with `requiresTextOnly`, the operator supplies an authenticated C
 
 | Coven CLI | claude-text | copilot-text |
 | --- | --- | --- |
-| 0.5.3 | Claude Code 2.1.346 | GitHub Copilot CLI 1.0.119 with GPT-5.6 Sol |
+| 0.5.3 | Claude Code 2.1.346 | GitHub Copilot CLI 1.0.119 or 1.0.125 with GPT-5.6 Sol |
 | 0.5.2 | Claude Code 2.1.345 | GitHub Copilot CLI 1.0.119 with GPT-5.6 Sol |
 
-Copilot 1.0.103 and 1.0.107 omitted the native session start. Select 1.0.119 on the project PATH or use the matching Claude profile. Authenticated Linux runs still need qualification.
+Copilot 1.0.103 and 1.0.107 omitted the native session start. Select a version from the table on the project PATH or use the matching Claude profile. Authenticated Linux runs still need qualification.
 
 ```sh
 backend=claude-text

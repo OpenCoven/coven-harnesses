@@ -24,14 +24,14 @@ For a new executable that Coven launches, define a runtime manifest, validate it
 
 ## Run a named workflow live
 
-These text-only combinations passed on macOS 27.2.1 arm64 with Node 24.22.0 and Coven Code engine 0.9.4. Both the CLI and installed Cave 0.5.24 terminal ran the same standalone stock-check project and a test-report copy. Each inventory combination passed signed variance verification, SIGINT cancellation, interrupted review replacement, refusal after a runtime change and saved-run inspection. Interrupted ledger rows can remain running after replacement ([#7](https://github.com/OpenCoven/coven-harnesses/issues/7)). Authenticated Linux qualification remains open.
+These text-only combinations passed workflow qualification on macOS 27.2.1 arm64 with Node 24.22.0 and Coven Code engine 0.9.4. The CLI and installed Cave 0.5.24 terminal ran the named stock-check project and test-report with the original four combinations. Copilot 1.0.125 ran inventory-variance on both surfaces and test-report through the CLI. See the [recovery matrix](docs/qualification/live-recovery.md) for interruption and native status results. Authenticated Linux qualification remains open.
 
 | Coven CLI | claude-text | copilot-text |
 | --- | --- | --- |
-| 0.5.3 | Claude Code 2.1.346 | Copilot CLI 1.0.119 |
+| 0.5.3 | Claude Code 2.1.346 | Copilot CLI 1.0.119 or 1.0.125 |
 | 0.5.2 | Claude Code 2.1.345 | Copilot CLI 1.0.119 |
 
-The native streams reported Claude Opus 5.5 and GPT-5.6 Sol respectively. Copilot 1.0.103 and 1.0.107 omitted the required session start. Select 1.0.119 on a project-local PATH or use the matching Claude version. Keep a separate authenticated `COVEN_HOME` per CLI version. Opening a 0.5.2 ledger directly with 0.5.3 can make it unreadable to 0.5.2.
+The native streams reported Claude Opus 5.5 and GPT-5.6 Sol respectively. Copilot 1.0.103 and 1.0.107 omitted the required session start. Select a version from the table on a project-local PATH or use the matching Claude version. Keep a separate authenticated `COVEN_HOME` per CLI version. Opening a 0.5.2 ledger directly with 0.5.3 can make it unreadable to 0.5.2.
 
 From the standalone directory, copy `starters/stock-check/coven.bindings.json` to `operator.bindings.json`, set the inventory capability to an eligible familiar and set `harness` to the selected profile. For Claude, run these commands and set `runDir` to the directory reported by the run before inspecting it.
 

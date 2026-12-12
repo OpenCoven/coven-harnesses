@@ -6,11 +6,18 @@ import type { Preflight, NativeRuntime } from "./types.ts";
 
 const profiles = new Map([
   ["claude-text", {
-    executable: "claude", versionArgs: ["--version"], versions: { "0.5.2": "2.1.345 (Claude Code)", "0.5.3": "2.1.346 (Claude Code)" },
+    executable: "claude", versionArgs: ["--version"], versions: [
+      ["0.5.2", "2.1.345 (Claude Code)"],
+      ["0.5.3", "2.1.346 (Claude Code)"],
+    ],
     sha256: "a181d8e4710ce2f95470c786b8e0682dc8a762ea9ec6b7a238a7eb7814f51315", stream: true,
   }],
   ["copilot-text", {
-    executable: "copilot", versionArgs: ["--no-auto-update", "--version"], versions: { "0.5.2": "GitHub Copilot CLI 1.0.119.", "0.5.3": "GitHub Copilot CLI 1.0.119." },
+    executable: "copilot", versionArgs: ["--no-auto-update", "--version"], versions: [
+      ["0.5.2", "GitHub Copilot CLI 1.0.119."],
+      ["0.5.3", "GitHub Copilot CLI 1.0.119."],
+      ["0.5.3", "GitHub Copilot CLI 1.0.125."],
+    ],
     sha256: "051619c2bfbeba88f3438ab588592000c30616eef2240abd307fdc44d579215e", stream: false,
   }],
 ]);
@@ -26,9 +33,17 @@ export interface RuntimeQualification {
 
 export function supported(runtime: Preflight): boolean {
   const profile = profiles.get(runtime.profile);
-  const version = /^coven v(0\.5\.[23])(?:\s|$)/.exec(runtime.coven)?.[1];
+  const version = /^coven v(\S+)/.exec(runtime.coven)?.[1];
   return !!profile && runtime.manifestSha256 === profile.sha256 &&
-    (version === "0.5.2" || version === "0.5.3") && profile.versions[version] === runtime.backend;
+    profile.versions.some(([cli, backend]) => cli === version && backend === runtime.backend);
+}
+
+// Native parser eligibility is necessary. Execution also binds the selected
+// CLI, manifest and exact backend to the observed session through matchesNative.
+export function knownCopilotVersion(version: unknown): boolean {
+  return typeof version === "string" && !!profiles.get("copilot-text")?.versions.some(
+    ([, backend]) => backend === "GitHub Copilot CLI " + version + ".",
+  );
 }
 
 export function matchesNative(runtime: Preflight, native?: NativeRuntime): boolean {
@@ -68,7 +83,7 @@ export async function qualifyTextOnly(harness: string): Promise<RuntimeQualifica
     }
     const description = `${observed.coven}, ${observed.backend}`;
     if (!supported(observed)) {
-      action = Object.entries(profile.versions).map(([cli, backend]) => `Coven ${cli} with ${backend}`).join(" or ");
+      action = profile.versions.map(([cli, backend]) => `Coven ${cli} with ${backend}`).join(" or ");
       const missingStart = harness === "copilot-text" && /^GitHub Copilot CLI 1\.0\.(103|107)\.$/.test(observed.backend);
       const detail = missingStart ? " Native session.start evidence is required and was absent in qualification." : "";
       throw new Error(`Unqualified runtime combination: ${description}${detail}`);

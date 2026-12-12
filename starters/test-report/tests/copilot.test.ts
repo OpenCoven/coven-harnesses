@@ -39,3 +39,14 @@ test("Copilot refuses missing or contradictory native evidence", () => {
     assert.equal(parseCopilotResult(envelope(fixture, change)), null);
   }
 });
+
+test("the 1.0.125 protocol still requires distinct identities and empty tools", () => {
+  const updated = fixture.replaceAll("1.0.119", "1.0.125");
+  assert.equal(parseCopilotResult(envelope(updated))?.nativeRuntime?.version, "1.0.125");
+  for (const turn of [
+    updated.replaceAll(native, ledger),
+    updated.replace("1.0.125", "1.0.126"),
+    updated.replace('"tools": []', '"tools": ["view"]'),
+  ]) assert.equal(parseCopilotResult(envelope(turn)), null);
+  assert.equal(parseCopilotResult(envelope(fixture.replaceAll(native, ledger))), null);
+});

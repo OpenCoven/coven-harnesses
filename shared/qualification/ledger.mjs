@@ -73,7 +73,8 @@ export async function verifyLedger(report) {
     const { sessionId, backendSessionId, attemptId } = attempt;
     if (typeof sessionId !== "string" || !sessionId.trim()) throw incomplete(attemptId + " lacks a ledger ID");
     if (report.executor === "coven:copilot-text" &&
-        (typeof backendSessionId !== "string" || !backendSessionId.trim() || backendSessionId === sessionId)) {
+        (typeof backendSessionId !== "string" || !backendSessionId.trim() || backendSessionId === sessionId ||
+         ids.has(backendSessionId))) {
       throw new Error(attemptId + " requires a distinct Copilot provider session ID");
     }
     const found = rows.filter(row => row.id === sessionId);
@@ -84,6 +85,7 @@ export async function verifyLedger(report) {
       throw new Error(attemptId + " ledger ID, labels, harness or familiar mismatch");
     }
     ids.add(sessionId);
+    if (backendSessionId) ids.add(backendSessionId);
     report.sessions.push({ attemptId, sessionId, backendSessionId, status: row.status, exitCode: row.exit_code });
     if (row.status !== "completed" || row.exit_code !== 0) throw new Error(attemptId + " ledger session did not complete successfully");
   }

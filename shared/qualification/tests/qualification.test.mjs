@@ -107,7 +107,7 @@ test("reject contradictory or incomplete evidence without repair", t => {
 });
 
 // Use the real host for journal, replay and receipt construction. Only the executor and ledger are synthetic.
-async function liveFixture(home, harness = "claude-text", preflight) {
+async function liveFixture(home, harness = "claude-text", preflight, provider = id => "provider-" + id) {
   const domain = join(root, "starters/test-report");
   const scripted = await ScriptedExecutor.fromFile(join(domain, "fixtures/recorded.trace.json"), domain);
   const sessions = [];
@@ -119,7 +119,7 @@ async function liveFixture(home, harness = "claude-text", preflight) {
         labels: ["harness:" + a.workflow, "run:" + a.runId, "attempt:" + a.attemptId] });
       return { text: await scripted.execute(a, signal), sessionId: id,
         nativeRuntime: preflight && { version: "2.1.346", model: "claude-opus-5-5" },
-        backendSessionId: harness === "copilot-text" ? "provider-" + a.attemptId : undefined };
+        backendSessionId: harness === "copilot-text" ? provider(a.attemptId) : undefined };
     },
   };
   const options = { root: domain, workflow, policy, executor, bindings: { "test-reporting": "sage" }, runsDir: home };
@@ -234,4 +234,10 @@ test("runtime evidence is required throughout a qualified run and survives resum
   assert.deepEqual(report.preflight, preflight);
   assert.equal(report.review.attemptId, "verify.a2");
   assert.equal(report.attempts[0].nativeRuntime.version, "2.1.346");
+});
+
+test("a Copilot provider identity cannot be reused across completed attempts", async t => {
+  const home = scratch(t);
+  const { runDir } = await liveFixture(home, "copilot-text", undefined, () => "repeated");
+  assert.match(inspect(home, runDir, 1).reason, /distinct Copilot/);
 });
