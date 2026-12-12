@@ -1,3 +1,4 @@
+import { knownCopilotVersion } from "./qualification.ts";
 import type { ExecutionOutput } from "./types.ts";
 
 const model = "gpt-5.6-sol";
@@ -9,6 +10,7 @@ export function parseCopilotResult(stdout: string): ExecutionOutput | null {
     const init = frames[0];
     const end = frames.at(-1);
     if (init.type !== "system" || init.subtype !== "init" || init.permission !== "read-only" ||
+        (init.tools !== undefined && (!Array.isArray(init.tools) || init.tools.length !== 0)) ||
         typeof init.session_id !== "string" || !init.session_id ||
         end.type !== "result" || end.subtype !== "success" || end.is_error !== false ||
         frames.some(frame => frame.session_id !== init.session_id)) return null;
@@ -25,8 +27,8 @@ export function parseCopilotResult(stdout: string): ExecutionOutput | null {
     const last = rows.at(-1);
     const nativeId = first.data?.sessionId;
     if (first.type !== "session.start" || first.data.producer !== "copilot-agent" ||
-        first.data.copilotVersion !== "1.0.119" || first.data.selectedModel !== model ||
-        typeof nativeId !== "string" || !nativeId || last.type !== "result" ||
+        !knownCopilotVersion(first.data.copilotVersion) || first.data.selectedModel !== model ||
+        typeof nativeId !== "string" || !nativeId.trim() || nativeId === init.session_id || last.type !== "result" ||
         last.exitCode !== 0 || last.sessionId !== nativeId ||
         (end.harness_session_id != null && end.harness_session_id !== nativeId)) return null;
 

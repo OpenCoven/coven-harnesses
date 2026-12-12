@@ -55,3 +55,5 @@ From the repository root with the report and article starters present, run the f
 ```sh
 node --test 'shared/qualification/tests/*.test.mjs'
 ```
+
+A read-only SQLite connection can still create shared-memory and write-ahead log files. The inspector stages the database and any WAL in private temporary storage before invoking Coven. It checks file identity, size and modification metadata around the copy. A changing ledger, pending rollback journal or unexpected file type gives an incomplete result. Retry after the store settles. Leave the original database and its sidecars together.

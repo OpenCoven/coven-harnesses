@@ -194,7 +194,7 @@ export class CovenExecutor implements Executor {
       child.on("close", (code) => {
         const text = this.opts.harness === "copilot-text"
           ? parseCopilotResult(stdout)
-          : parseCovenResult(stdout, this.opts.requireTextOnly);
+          : parseCovenResult(stdout, this.opts.requireTextOnly, !!this.preflight);
         if (code === 0 && text && this.preflight && !matchesNative(this.preflight, text.nativeRuntime)) {
           reject(new Error("Native runtime evidence missing or inconsistent with preflight"));
         } else if (code === 0 && text !== null) resolve(text);
@@ -209,13 +209,14 @@ export function extractResult(jsonl: string): string | null {
   return parseCovenResult(jsonl)?.text ?? null;
 }
 
-export function parseCovenResult(jsonl: string, requireTextOnly = false): ExecutionOutput | null {
+export function parseCovenResult(jsonl: string, requireTextOnly = false, requireReadOnly = false): ExecutionOutput | null {
   let assistant: string | undefined;
   let sessionId: string | undefined;
   let terminal: ExecutionOutput | null = null;
   let ended = false;
   let nativeRuntime: NativeRuntime | undefined;
   let confirmedTextOnly = false;
+  let readOnly = false;
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
     let event;
@@ -239,6 +240,10 @@ export function parseCovenResult(jsonl: string, requireTextOnly = false): Execut
     }
     if (requireTextOnly && event.type === "system" && event.subtype === "init") {
       if (!Array.isArray(event.tools) || event.tools.length !== 0) return null;
+      if (event.permission !== undefined) {
+        if (event.permission !== "read-only" || !event.session_id) return null;
+        readOnly = true;
+      }
       if (event.permissionMode !== undefined && event.permissionMode !== "plan") return null;
       if (event.permissionMode === "plan") {
         if (!event.session_id) return null;
@@ -261,6 +266,7 @@ export function parseCovenResult(jsonl: string, requireTextOnly = false): Execut
       if (text?.trim()) terminal = { text, sessionId };
     }
   }
+  if (requireReadOnly && !readOnly) return null;
   if (terminal && nativeRuntime) terminal.nativeRuntime = nativeRuntime;
   return requireTextOnly && (!confirmedTextOnly || !sessionId) ? null : terminal;
 }

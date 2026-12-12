@@ -1,10 +1,37 @@
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 
 export function incomplete(message) {
   return Object.assign(new Error(message), { incomplete: true });
+}
+
+// Opening even a read-only WAL database can create -shm and -wal files.
+// Stage a stable database and its committed WAL frames before SQLite sees
+// either file. SQLite rebuilds the shared-memory index in the private home.
+async function stageLedger(home, scratch) {
+  const database = "coven.sqlite3";
+  async function fingerprint(name) {
+    try {
+      const file = await lstat(join(home, name), { bigint: true });
+      if (!file.isFile()) throw Error("Unexpected ledger file type: " + name);
+      return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join("/");
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  async function state() {
+    if (await fingerprint(database + "-journal")) throw Error("Rollback journal present");
+    return [await fingerprint(database), await fingerprint(database + "-wal")];
+  }
+  const [main, wal] = await state();
+  if (!main) throw Error("Missing ledger");
+  await copyFile(join(home, database), join(scratch, database));
+  if (wal) await copyFile(join(home, database + "-wal"), join(scratch, database + "-wal"));
+  const [current, log] = await state();
+  if (main !== current || wal !== log) throw Error("Ledger changed during inspection. Retry when stable");
 }
 
 async function sessions(dir) {
@@ -22,13 +49,7 @@ async function sessions(dir) {
   const scratch = await mkdtemp(join(temp, "qualification-ledger-"));
   let result;
   try {
-    const { DatabaseSync, backup } = await import("node:sqlite");
-    const db = new DatabaseSync(join(home, "coven.sqlite3"), { readOnly: true });
-    try {
-      await backup(db, join(scratch, "coven.sqlite3"));
-    } finally {
-      db.close();
-    }
+    await stageLedger(home, scratch);
     result = spawnSync("coven", ["sessions", "--all", "--json"], {
       encoding: "utf8", timeout: 30000, maxBuffer: 32 * 1024 * 1024,
       env: { ...process.env, COVEN_HOME: scratch },
@@ -73,7 +94,8 @@ export async function verifyLedger(report) {
     const { sessionId, backendSessionId, attemptId } = attempt;
     if (typeof sessionId !== "string" || !sessionId.trim()) throw incomplete(attemptId + " lacks a ledger ID");
     if (report.executor === "coven:copilot-text" &&
-        (typeof backendSessionId !== "string" || !backendSessionId.trim() || backendSessionId === sessionId)) {
+        (typeof backendSessionId !== "string" || !backendSessionId.trim() || backendSessionId === sessionId ||
+         ids.has(backendSessionId))) {
       throw new Error(attemptId + " requires a distinct Copilot provider session ID");
     }
     const found = rows.filter(row => row.id === sessionId);
@@ -84,6 +106,7 @@ export async function verifyLedger(report) {
       throw new Error(attemptId + " ledger ID, labels, harness or familiar mismatch");
     }
     ids.add(sessionId);
+    if (backendSessionId) ids.add(backendSessionId);
     report.sessions.push({ attemptId, sessionId, backendSessionId, status: row.status, exitCode: row.exit_code });
     if (row.status !== "completed" || row.exit_code !== 0) throw new Error(attemptId + " ledger session did not complete successfully");
   }
