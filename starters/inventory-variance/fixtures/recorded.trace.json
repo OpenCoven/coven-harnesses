@@ -1,0 +1,10 @@
+{
+  "steps": {
+    "reconcile": [{ "output": [
+      { "sku": "B", "variance": -3 },
+      { "sku": "C", "variance": 2 },
+      { "sku": "D", "variance": 4 }
+    ] }],
+    "review": [{ "output": { "decision": "accept", "findings": [] } }]
+  }
+}
