@@ -1,0 +1,6 @@
+[
+  { "sku": "A", "quantity": 10 },
+  { "sku": "B", "quantity": 5 },
+  { "sku": "C", "quantity": 5 },
+  { "sku": "D", "quantity": 4 }
+]

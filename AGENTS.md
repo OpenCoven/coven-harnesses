@@ -1,23 +1,42 @@
 # Build a domain workflow
 
-Use Node 22.18 or newer. From this directory run `node harness.mjs create test-report ../my-harness` with a new destination. Change to that directory. Run `node harness.mjs preview test-report --json`, then `node harness.mjs verify test-report`. Both commands work offline. Verification returns the accepted artifact digest and the directory holding the receipt.
+Use Node 22.18 or newer. From the repository root choose a directory under `starters/` and run `node harness.mjs create <starter> <new-directory> [--name <workflow>]`. The destination must be new. The optional name sets both the copied directory under `starters/` and the workflow identity in its receipt. Use lowercase letters, digits and hyphens, starting with a letter or digit. The builder expects the first property of the default export in `src/workflow.ts` to be the literal name of the starter.
 
-Edit the files under `starters/test-report`. Declare capabilities, inputs, steps and exports in `src/workflow.ts`. Put mechanical acceptance rules in `src/verify.ts` and wire them into `src/policy.ts`. Change the sample input, recorded trace and verifier tests together. Run `node --test starters/test-report/tests/*.test.ts` after editing. The operator maps each declared capability to a familiar in `coven.bindings.json`. The bundled roster belongs to the offline example.
+## Verify the standalone copy
 
-Use `node harness.mjs run test-report --json` for a recorded run. Open the reported run directory. Its journal records decisions and refusal reasons, and each file in `attempts/` contains the exact output reviewed. Acceptance binds the exported artifact digest to one specific attempt. Keep scheduling, session correlation, journaling and resume in `shared/host`.
+Change to the new directory. Each standalone project contains a single starter. These commands use its name and work offline.
 
-An executable that Coven launches via `coven run <runtime>` uses the runtime manifest and binary probes owned by [coven-runtimes](https://github.com/OpenCoven/coven-runtimes). Start there with `conjure new`, validate the manifest with `conjure validate`, and exercise the executable with `conjure test`.
+```sh
+workflow=$(basename starters/*)
+node harness.mjs preview "$workflow" --json
+node harness.mjs verify "$workflow"
+node --test "starters/$workflow/tests/*.test.ts"
+```
 
-## Run the report with live familiar dispatch
+Preview shows the bindings, execution order, limits and effects. Verify runs a recorded trace in a temporary directory and checks the accepted artifact against the receipt digest. Open the reported `runDir` to inspect the files. For a run stored under the starter's `runs/` directory, use `node harness.mjs run "$workflow" --json`. Inspect it with `node harness.mjs show "$workflow" <run-id>`. To resume an interrupted run, use `node harness.mjs run "$workflow" --resume <run-id> --json` with the original workflow, bindings and run directory.
 
-The report requires a text response from a worker with an empty tool inventory. The verified local recipes use Coven CLI 0.5.2 with Claude Code 2.1.345 or GitHub Copilot CLI 1.0.119 running GPT-5.6 Sol. Select a recipe and bind the capability to an existing familiar from the operator roster. From the standalone directory, set `backend` to either `claude-text` or `copilot-text` and run the same commands.
+If the copy includes `shared/qualify.mjs`, run `node shared/qualify.mjs "$workflow" --json` for offline qualification. To inspect a saved run without dispatching work, use `node shared/qualify.mjs "$workflow" --run-dir <runDir> --json`, replacing `<runDir>` with the reported directory. For live evidence, select the same `COVEN_HOME` used for the run.
+
+## Customize the domain
+
+Work inside `starters/$workflow/`. To derive another workflow from this copy, run `node harness.mjs create "$workflow" ../new-project --name new-project` from the standalone root, then change into the new project and repeat the commands above.
+
+1. Set input paths, capabilities, producer instructions, review dependencies and accepted export names in `src/workflow.ts`. The reviewer must read the output that it can send back for correction. Match the capability keys in `coven.bindings.json` and the tests. The bundled roster is for offline use.
+2. Update the sample files and the matching producer output in the recorded trace under `fixtures/`. A scripted run replays that output verbatim. Keep trace step names in sync with the workflow. If the starter has its own README, follow its fixture example.
+3. Define mechanical acceptance checks in the starter's verifier and connect them to `src/policy.ts`. Return an empty list on success or the reasons for refusal. Change the policy version when the rules change. Update the review instructions and tests, including a wrong result with a recorded approval. Run the offline commands again.
+4. Inspect `events.jsonl` and the exact outputs in `attempts/`. The receipt binds the exported digest to a reviewed attempt. Keep scheduling, session correlation, journaling and resume in `shared/host`.
+
+## Select a live text-only runtime
+
+For a workflow with `requiresTextOnly`, the operator supplies an authenticated CLI and eligible familiars. Copy the starter's `coven.bindings.json` to a local `operator.bindings.json` in the standalone root. Set each capability to a familiar ID from the operator roster. Set `harness` to the same profile as `backend` below. Available recipes use Coven CLI 0.5.2 with Claude Code 2.1.345 (`claude-text`) or GitHub Copilot CLI 1.0.119 running GPT-5.6 Sol (`copilot-text`).
 
 ```sh
 backend=copilot-text
 export COVEN_HARNESS_ADAPTER_MANIFEST="$PWD/shared/profiles/$backend.json"
-printf '{"harness":"%s","capabilities":{"test-reporting":"sage"}}\n' "$backend" > operator.bindings.json
-node harness.mjs preview test-report --executor coven --bindings operator.bindings.json --json
-node harness.mjs run test-report --executor coven --bindings operator.bindings.json --json
+node harness.mjs preview "$workflow" --executor coven --bindings operator.bindings.json --json
+node harness.mjs run "$workflow" --executor coven --bindings operator.bindings.json --json
 ```
 
-Preview verifies the installed recipe digest, availability and versions before creating a journal. Claude supplies a native initialization record with an empty tool list and plan permission. Copilot disables automatic updates, uses an explicit tool filter and supplies a native model checkpoint with an empty tool list. Its receipt records both the Coven ledger ID and the Copilot session ID. The local recipes use the coven-runtimes manifest schema. Registry acceptance and new product or version combinations require their own qualification.
+Preview verifies the installed recipe digest, availability and versions before dispatch. Claude supplies a native initialization record with an empty tool list and plan permission. Copilot disables automatic updates, uses an explicit tool filter and supplies a native model checkpoint with an empty tool list. Its receipt records both the Coven ledger ID and the Copilot session ID. Registry acceptance and new product or version combinations require their own qualification.
+
+For an executable launched via `coven run <runtime>`, use the manifests and binary probes owned by [coven-runtimes](https://github.com/OpenCoven/coven-runtimes). Start with `conjure new`, validate with `conjure validate` and exercise the executable with `conjure test`.
