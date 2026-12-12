@@ -24,7 +24,11 @@ def wait_for(predicate, what):
 
 
 def state(pid):
-    return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    if result.returncode == 1 and not result.stderr and not result.stdout.strip():
+        return ""
+    result.check_returncode()
+    return result.stdout.strip()
 
 
 def snapshot(folder):
@@ -101,7 +105,7 @@ def check(binary, home, start_first):
             assert rows[producer["sessionId"]]["status"] == "completed"
             sample = dict(phase=phase, control=live, review=dead, controlStatus=rows[live]["status"],
                           reviewStatus=rows[dead]["status"], controlState=state(control.pid),
-                          controlPid=control.pid, pids=group)
+                          controlPid=control.pid, controlWorker=worker_pid, pids=group)
             samples.append(sample)
             print(json.dumps(sample), flush=True)
             if phase != "released":
@@ -140,12 +144,15 @@ def check(binary, home, start_first):
         (home / "release").touch()
         control.send_signal(signal.SIGCONT)
         assert control.wait(timeout=45) == 0
+        wait_for(lambda: not state(worker_pid), "control worker exit")
         observe("released")
-        for sid in [live, *[s["sessionId"] for s in result["sessions"]]]:
+        finished = [live, *[s["sessionId"] for s in result["sessions"]]]
+        assert len(set([dead, *finished])) == 4
+        for sid in [dead, *finished]:
             history = json.loads(call(binary, "sessions", "events", sid, "--json"))
             assert not history["hasMore"]
             exits = [e for e in history["events"] if e["kind"] == "exit"]
-            assert len(exits) == 1, (sid, exits)
+            assert len(exits) == (0 if sid == dead else 1), (sid, exits)
         assert samples[-1]["controlStatus"] == "completed"
         startup = next(i for i, s in enumerate(samples) if s["phase"] == "started")
         assert all(s["reviewStatus"] == "orphaned" for s in samples[startup:])
@@ -159,6 +166,7 @@ def check(binary, home, start_first):
             call(binary, "daemon", "stop")
             status = json.loads(call(binary, "daemon", "status", "--json"))
             assert status["status"] == "stopped", status
+            print(json.dumps(dict(daemon="stopped")), flush=True)
 
 
 if __name__ == "__main__":
