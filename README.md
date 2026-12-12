@@ -44,6 +44,8 @@ node shared/qualify.mjs stock-check --run-dir "$runDir" --json
 
 See the [copied guide](AGENTS.md) for refusal and resume instructions and the [qualification reference](docs/qualification/portable-command.md) for the evidence returned.
 
+For authenticated cancellation, interruption and daemon recovery checks, follow the [live qualification guide](docs/qualification/live-recovery.md).
+
 ## Starters
 
 | Starter | What it shows | Status |

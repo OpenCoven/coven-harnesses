@@ -51,3 +51,15 @@ For `read-only-unverified`, inspect `runtime.observed` when available and follow
 Use `node shared/qualify.mjs "$workflow" --run-dir "$runDir" --json` with the reported path and original home. Compare `preflight` (CLI version line including engine, backend version, profile and manifest SHA-256) with each completed attempt’s `nativeRuntime` (version and model). A null preflight means historical runtime details are unavailable.
 
 For an executable launched via `coven run <runtime>`, use the manifests and binary probes owned by [coven-runtimes](https://github.com/OpenCoven/coven-runtimes). Start with `conjure new`, validate with `conjure validate` and exercise the executable with `conjure test`.
+
+## Exercise live recovery on macOS or Linux
+
+This optional test makes real provider calls and interrupts disposable workflows. Use a trusted local state template containing only the intended `config.toml` and `familiars.toml`. Keep backend authentication in the operator environment. Use a new evidence directory outside the project. Run only on a machine where the operator has approved these calls and an isolated daemon.
+
+```sh
+node shared/live.mjs "$workflow" --live --profile "$backend" --bindings operator.bindings.json --state "$template" --evidence "$destination" --scenario all
+```
+
+Choose `refusal`, `success`, `cancel`, `resume` or `reconcile` to run one scenario. The command creates a fresh private COVEN_HOME under /tmp, copies the two template files and keeps the home for inspection. It writes a private summary.json with commands, observations and run directories, prints JSON to stdout and a short matrix to stderr. Exit 1 means at least one gate failed. Inspect the first failure before retrying in a fresh destination. Select the recorded home and use the read-only qualifier on an existing run for follow-up.
+
+Cancellation sends SIGINT to the workflow. Resume kills its isolated process group during the first review. Reconciliation also suspends a separate control group, vacuums the disposable store, starts and stops a daemon there and releases the control. CLI 0.5.3 can orphan the live control. A verified replacement receipt alone cannot pass this check. Keep private records local and remove only your own disposable state after inspection.
