@@ -15,6 +15,8 @@ node --test "starters/$workflow/tests/*.test.ts"
 
 Preview shows the bindings, execution order, limits and effects. Verify runs a recorded trace in a temporary directory and checks the accepted artifact against the receipt digest. Open the reported `runDir` to inspect the files. For a run stored under the starter's `runs/` directory, use `node harness.mjs run "$workflow" --json`. Inspect it with `node harness.mjs show "$workflow" <run-id>`. To resume an interrupted run, use `node harness.mjs run "$workflow" --resume <run-id> --json` with the original workflow, bindings and run directory.
 
+When resuming an accepted run, the host checks the reviewed attempt and the journaled digests of all exports and the receipt, including files already moved out of `.staged/`. If a file is missing from both locations or its bytes disagree, preserve the run for inspection. Restore the original evidence or start a new run. For read-only inspection use the qualifier below.
+
 If the copy includes `shared/qualify.mjs`, run `node shared/qualify.mjs "$workflow" --json` for offline qualification. To inspect a saved run without dispatching work, use `node shared/qualify.mjs "$workflow" --run-dir <runDir> --json`, replacing `<runDir>` with the reported directory. For live evidence, select the same `COVEN_HOME` used for the run. Keep CLI versions in separate homes. Even a direct `coven sessions` query can migrate an older database. Qualification queries a temporary snapshot.
 
 ## Customize the domain
