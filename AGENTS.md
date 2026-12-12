@@ -10,12 +10,14 @@ An executable that Coven launches via `coven run <runtime>` uses the runtime man
 
 ## Run the report with live familiar dispatch
 
-The report requires a worker that can return text and has no callable tools. The first verified recipe uses Coven CLI 0.5.2 and Claude Code 2.1.345. Select the example adapter explicitly in the operator environment. Its manifest uses Coven's existing runtime schema. This recipe is local to the project and has no registry acceptance status. The operator's existing CLI authentication and familiar roster supply execution and identity.
+The report requires a text response from a worker with an empty tool inventory. The verified local recipes use Coven CLI 0.5.2 with Claude Code 2.1.345 or GitHub Copilot CLI 1.0.119 running GPT-5.6 Sol. Select a recipe and bind the capability to an existing familiar from the operator roster. From the standalone directory, set `backend` to either `claude-text` or `copilot-text` and run the same commands.
 
 ```sh
-export COVEN_HARNESS_ADAPTER_MANIFEST="$PWD/shared/profiles/claude-text.json"
-node harness.mjs preview test-report --executor coven --json
-node harness.mjs run test-report --executor coven --json
+backend=copilot-text
+export COVEN_HARNESS_ADAPTER_MANIFEST="$PWD/shared/profiles/$backend.json"
+printf '{"harness":"%s","capabilities":{"test-reporting":"sage"}}\n' "$backend" > operator.bindings.json
+node harness.mjs preview test-report --executor coven --bindings operator.bindings.json --json
+node harness.mjs run test-report --executor coven --bindings operator.bindings.json --json
 ```
 
-Preview checks the installed adapter recipe, availability and versions. When the profile cannot be verified the run exits before creating a journal. Each accepted worker response also requires a native stream initialization with an empty tool list and plan permission. Normal Coven ledger and provider session bookkeeping still run. To qualify another backend, exercise its enforced text-only interface and add its runtime evidence and native stream checks. The article starter retains its original operator-selected dispatch behavior.
+Preview verifies the installed recipe digest, availability and versions before creating a journal. Claude supplies a native initialization record with an empty tool list and plan permission. Copilot disables automatic updates, uses an explicit tool filter and supplies a native model checkpoint with an empty tool list. Its receipt records both the Coven ledger ID and the Copilot session ID. The local recipes use the coven-runtimes manifest schema. Registry acceptance and new product or version combinations require their own qualification.

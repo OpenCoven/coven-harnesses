@@ -1,5 +1,6 @@
 // Executors turn an Assignment into text. The host never trusts an executor
 // for identity, authority or acceptance: those are checked by the host.
+import { parseCopilotResult } from "./copilot.ts";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -178,7 +179,9 @@ export class CovenExecutor implements Executor {
       child.stderr.on("data", (chunk: string) => (stderr += chunk));
       child.on("error", reject);
       child.on("close", (code) => {
-        const text = parseCovenResult(stdout, this.opts.requireTextOnly);
+        const text = this.opts.harness === "copilot-text"
+          ? parseCopilotResult(stdout)
+          : parseCovenResult(stdout, this.opts.requireTextOnly);
         if (code === 0 && text !== null) resolve(text);
         else reject(new Error(`coven run exited ${code}: ${(stderr || stdout).trim().slice(-400)}`));
       });
@@ -234,5 +237,5 @@ export function parseCovenResult(jsonl: string, requireTextOnly = false): Execut
       if (text?.trim()) terminal = { text, sessionId };
     }
   }
-  return requireTextOnly && !confirmedTextOnly ? null : terminal;
+  return requireTextOnly && (!confirmedTextOnly || !sessionId) ? null : terminal;
 }

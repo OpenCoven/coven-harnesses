@@ -427,12 +427,15 @@ async function workOn(
     try {
       const result = await opts.executor.execute(assignment, attemptSignal);
       const output = typeof result === "string" ? result : result.text;
-      if (typeof result !== "string") rec.sessionId = result.sessionId;
+      if (typeof result !== "string") {
+        rec.sessionId = result.sessionId;
+        rec.backendSessionId = result.backendSessionId;
+      }
       await writeFile(join(runDir, "attempts", `${attemptId}.out`), output);
       rec.status = "completed";
       rec.outputDigest = sha256(output);
       state.outputs.set(id, { attemptId, content: output });
-      await emit("attempt.completed", { attemptId, outputDigest: rec.outputDigest, sessionId: rec.sessionId });
+      await emit("attempt.completed", { attemptId, outputDigest: rec.outputDigest, sessionId: rec.sessionId, backendSessionId: rec.backendSessionId });
     } catch (err) {
       rec.status = "failed";
       await emit("attempt.failed", { attemptId, error: String((err as Error)?.message ?? err) });
@@ -715,6 +718,7 @@ async function replay(events: Event[], state: State, runDir: string, wf: Workflo
         rec.status = "completed";
         rec.outputDigest = ev.outputDigest as string;
         if (typeof ev.sessionId === "string") rec.sessionId = ev.sessionId;
+        if (typeof ev.backendSessionId === "string") rec.backendSessionId = ev.backendSessionId;
         const content = await readFile(join(runDir, "attempts", `${attemptId}.out`), "utf8");
         if (sha256(content) !== rec.outputDigest) {
           throw new Error(`${attemptId}: stored output does not match its journaled digest`);

@@ -23,7 +23,7 @@ For a new executable that Coven launches, define a runtime manifest, validate it
 
 | Starter | What it shows | Status |
 |---|---|---|
-| [`starters/test-report`](starters/test-report) | One familiar reports recorded outcomes and the host verifies every case | [Offline and live CLI/Cave qualification](docs/qualification/test-report.md) |
+| [`starters/test-report`](starters/test-report) | One familiar reports recorded outcomes and the host verifies every case | [Claude and Copilot on CLI and Cave](docs/qualification/second-runtime.md) |
 | [`starters/article-harness`](starters/article-harness) | Source review and drafting run in parallel; a coordinator sends work back for revision and accepts only claims traced to verbatim sources | v0.1: offline demo and tests verified; live `coven run` dispatch verified three times, including an isolated-home kill and resume and a shared-home run |
 
 ```sh
