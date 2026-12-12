@@ -1,0 +1,51 @@
+# Live workflow recovery
+
+Use this command to test a two-step text-only starter with one producer and one reviewer on macOS or Linux. It runs real providers, consumes the operator’s quota and intentionally interrupts work. Normal tests and `shared/qualify.mjs` stay offline unless you explicitly select live evidence for inspection.
+
+## Run a matrix
+
+Use Node 22.18 or newer. Create a fresh standalone copy from the checkout. For a report, substitute `test-report` for `inventory-variance`. The command reads the review, return step, capabilities and export names from the copied workflow.
+
+```sh
+node harness.mjs create inventory-variance ../recovery-project
+cd ../recovery-project
+workflow=$(basename starters/*)
+node harness.mjs preview "$workflow" --json
+node --test "starters/$workflow/tests/*.test.ts"
+node harness.mjs verify "$workflow"
+node shared/qualify.mjs "$workflow" --json
+```
+
+Prepare a private template directory containing a minimal local `config.toml` and an authorized `familiars.toml` roster. Keep authentication in the provider environment. Copy the starter bindings outside the project, map each capability to an eligible familiar and set `harness` to the selected profile. Use the same project files and inputs across surfaces. Repeat in the installed Cave terminal with a different destination. Select a binary under test by putting its directory first on this shell’s PATH.
+
+```sh
+profile=claude-text
+template="$HOME/qualification-template"
+bindings="$template/$profile.json"
+out=$(mktemp -d)/matrix
+node shared/live.mjs "$workflow" --live --profile "$profile" --bindings "$bindings" --state "$template" --evidence "$out" --scenario all
+```
+
+Use `copilot-text` for Copilot. Preview applies the same version, manifest and capability checks as a normal dispatch. Each invocation creates its own private home under /tmp and copies only the two TOML files. The driver ignores inherited COVEN_ settings. It uses PATH and existing provider authentication. Keep the template, home, command output and evidence private. They can contain identities, transcripts and machine paths.
+
+| Scenario | Required observation |
+|---|---|
+| refusal | An unsupported binding and a changed manifest each fail with no run directory or new ledger ID. |
+| success | The independent inspector verifies the receipt, exported bytes, attempt history and completed native sessions. |
+| cancel | SIGINT during production ends the workflow with exit 2, no acceptance, no receipt and no export. Native status is recorded separately. |
+| resume | SIGKILL of the owned workflow group during review leaves a reusable producer. The original run abandons the interrupted review and accepts once with a new reviewer attempt. |
+| reconcile | A separate suspended CLI control stays running through interruption, resume, vacuum and daemon startup. The interrupted review becomes terminal. The control completes with exit zero after release. |
+
+Select an individual row with `--scenario`. The full matrix stops at the first failure. Exit 1 and the stderr matrix identify a failed gate. JSON goes to stdout. The driver checkpoints `summary.json` using atomic replacement and refuses to reuse a destination. It signals only children or groups it launched. The reconciliation test stops the disposable daemon and releases its control even after an assertion fails. A forced kill of the driver itself can bypass cleanup. Inspect the recorded home and process ownership before manual intervention.
+
+To inspect an accepted run again, use the home and run directory from the summary. This reads current ledger status. The observations in the summary preserve earlier states.
+
+```sh
+export COVEN_HOME=$(node -p 'require(process.argv[1]).home' "$out/summary.json")
+run=$(node -p 'require(process.argv[1]).results.reconcile.receipt.runDir' "$out/summary.json")
+node shared/qualify.mjs "$workflow" --run-dir "$run" --json
+```
+
+## Released behavior
+
+Coven CLI 0.5.3 on macOS arm64 marked both the dead review and the live control orphaned at startup. Releasing the control allowed it to finish normally. A final ledger snapshot alone misses the false orphan. Keep [#7](https://github.com/OpenCoven/coven-harnesses/issues/7) open until a released binary passes the control check. [Coven #2019](https://github.com/OpenCoven/coven/issues/2019) tracks native ownership. The harness never repairs ledger records.
