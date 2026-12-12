@@ -21,6 +21,8 @@ To keep a starter's name, omit `--name`. For example, run `node harness.mjs crea
 
 For a new executable that Coven launches, define a runtime manifest, validate it with `conjure validate`, and probe the binary with `conjure test`. The schema and registry are owned by [coven-runtimes](https://github.com/OpenCoven/coven-runtimes).
 
+For authenticated cancellation, interruption and daemon recovery checks, follow the [live qualification guide](docs/qualification/live-recovery.md).
+
 ## Starters
 
 | Starter | What it shows | Status |
