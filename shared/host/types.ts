@@ -89,6 +89,7 @@ export interface Assignment {
 export interface ExecutionOutput {
   text: string;
   sessionId?: string;
+  backendSessionId?: string;
 }
 
 export interface Executor {
@@ -111,6 +112,7 @@ export interface AttemptRecord {
   read: Record<string, string>;
   outputDigest?: string;
   sessionId?: string;
+  backendSessionId?: string;
   status: "dispatched" | "completed" | "failed" | "abandoned";
 }
 

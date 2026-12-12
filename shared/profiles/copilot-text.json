@@ -1,0 +1,55 @@
+{
+  "adapters": [
+    {
+      "id": "copilot-text",
+      "label": "Copilot text only",
+      "executable": "copilot",
+      "interactive_prompt_prefix_args": [
+        "--no-auto-update",
+        "--available-tools",
+        "view",
+        "--excluded-tools",
+        "view",
+        "--disable-builtin-mcps",
+        "--no-custom-instructions"
+      ],
+      "non_interactive_prompt_prefix_args": [
+        "--no-auto-update",
+        "--available-tools",
+        "view",
+        "--excluded-tools",
+        "view",
+        "--disable-builtin-mcps",
+        "--no-custom-instructions",
+        "--no-ask-user",
+        "--output-format",
+        "json",
+        "--stream",
+        "off",
+        "--no-color",
+        "--model",
+        "gpt-5.6-sol"
+      ],
+      "install_hint": "npm install -g @github/copilot (or `brew install copilot-cli`), then run `copilot login` and ensure `copilot` is on PATH.",
+      "model_flag": "--model",
+      "capabilities": {
+        "stream": false
+      },
+      "sandbox": {
+        "full_args": [
+          "--allow-all"
+        ],
+        "read_only_args": [
+          "--deny-tool",
+          "write",
+          "--deny-tool",
+          "shell"
+        ]
+      },
+      "version": "1.0.0",
+      "homepage": "https://docs.github.com/en/copilot/concepts/agents/about-copilot-cli",
+      "description": "Local text-only workflow profile using overlapping tool inclusion and exclusion. Output is Copilot JSONL over the Coven PTY envelope.",
+      "prompt_flag": "--prompt"
+    }
+  ]
+}
