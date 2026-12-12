@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Decision } from "./types.ts";
 
-export function sha256(text: string): string {
+export function sha256(text: string | Uint8Array): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
