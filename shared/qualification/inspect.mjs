@@ -1,3 +1,4 @@
+import { supported, matchesNative } from "../host/qualification.ts";
 import { incomplete, verifyLedger } from "./ledger.mjs";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -42,6 +43,14 @@ export async function inspectRun(report, wf, policy) {
   check(typeof runId === "string" && typeof executor === "string", "run.started needs a run ID and executor");
   const live = /^coven:.+/.test(executor);
   Object.assign(report, { runId, workflow, workflowDigest: digest, executor, bindings, inputs, live });
+  if ("preflight" in start || "runtimeDigest" in start) {
+    check(live && start.preflight && supported(start.preflight), "Missing or unsupported runtime evidence");
+    match(start.runtimeDigest, workflowDigest(start.preflight), "Runtime digest");
+    match(executor, "coven:" + start.preflight.profile, "Runtime profile");
+    report.preflight = start.preflight;
+  } else if (live) {
+    report.preflight = null;
+  }
   match(assertRunId(runId), basename(dir), "Run directory and run ID");
   match(workflow, wf.name, "Workflow name");
   check(digest && (digest === workflowDigest({ workflow: wf, policy: policy.version }) ||
@@ -121,9 +130,11 @@ async function replayAttempts(events, report, wf, policy) {
       const body = await read(dir, "attempts/" + attemptId + ".out");
       match(sha256(body), event.outputDigest, attemptId + " output digest");
       record.outputDigest = event.outputDigest;
-      for (const key of ["sessionId", "backendSessionId"]) {
+      for (const key of ["sessionId", "backendSessionId", "nativeRuntime"]) {
         if (Object.hasOwn(event, key)) record[key] = event[key];
       }
+      if (report.preflight) check(matchesNative(report.preflight, record.nativeRuntime), "Inconsistent native runtime for " + attemptId);
+      else check(!record.nativeRuntime, "Missing runtime preflight");
       check(report.live || (!record.sessionId && !record.backendSessionId), "Scripted attempt carries live session IDs");
       outputs.set(record.step, { attemptId, body });
     } else if (type === "review.decided") {
@@ -184,6 +195,7 @@ async function verifyExports({ report, wf, policy, start, snapshots, commit, rec
   const raw = await read(dir, "receipt.json");
   let receipt;
   try { receipt = JSON.parse(raw); } catch { throw new Error("Invalid receipt.json"); }
+  match(receipt?.preflight, start.preflight, "Receipt runtime");
   match(receipt?.attempts, receiptAttempts, "Receipt attempts");
   for (const field of ["workflow", "executor", "bindings", "runId", "status"]) {
     match(receipt[field], report[field], "Receipt " + field);

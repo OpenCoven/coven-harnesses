@@ -15,7 +15,7 @@ node --test "starters/$workflow/tests/*.test.ts"
 
 Preview shows the bindings, execution order, limits and effects. Verify runs a recorded trace in a temporary directory and checks the accepted artifact against the receipt digest. Open the reported `runDir` to inspect the files. For a run stored under the starter's `runs/` directory, use `node harness.mjs run "$workflow" --json`. Inspect it with `node harness.mjs show "$workflow" <run-id>`. To resume an interrupted run, use `node harness.mjs run "$workflow" --resume <run-id> --json` with the original workflow, bindings and run directory.
 
-If the copy includes `shared/qualify.mjs`, run `node shared/qualify.mjs "$workflow" --json` for offline qualification. To inspect a saved run without dispatching work, use `node shared/qualify.mjs "$workflow" --run-dir <runDir> --json`, replacing `<runDir>` with the reported directory. For live evidence, select the same `COVEN_HOME` used for the run.
+If the copy includes `shared/qualify.mjs`, run `node shared/qualify.mjs "$workflow" --json` for offline qualification. To inspect a saved run without dispatching work, use `node shared/qualify.mjs "$workflow" --run-dir <runDir> --json`, replacing `<runDir>` with the reported directory. For live evidence, select the same `COVEN_HOME` used for the run. Keep CLI versions in separate homes. Even a direct `coven sessions` query can migrate an older database. Qualification queries a temporary snapshot.
 
 ## Customize the domain
 
@@ -28,15 +28,26 @@ Work inside `starters/$workflow/`. To derive another workflow from this copy, ru
 
 ## Select a live text-only runtime
 
-For a workflow with `requiresTextOnly`, the operator supplies an authenticated CLI and eligible familiars. Copy the starter's `coven.bindings.json` to a local `operator.bindings.json` in the standalone root. Set each capability to a familiar ID from the operator roster. Set `harness` to the same profile as `backend` below. Available recipes use Coven CLI 0.5.2 with Claude Code 2.1.345 (`claude-text`) or GitHub Copilot CLI 1.0.119 running GPT-5.6 Sol (`copilot-text`).
+For a workflow with `requiresTextOnly`, the operator supplies an authenticated CLI and eligible familiars. Copy the starter's `coven.bindings.json` to a local `operator.bindings.json` in the standalone root. Set each capability to a familiar ID from the operator roster. Set `harness` to the same profile as `backend` below. Use one of these macOS combinations for CLI or installed Cave 0.5.24 terminal runs.
+
+| Coven CLI | claude-text | copilot-text |
+| --- | --- | --- |
+| 0.5.3 | Claude Code 2.1.346 | GitHub Copilot CLI 1.0.119 with GPT-5.6 Sol |
+| 0.5.2 | Claude Code 2.1.345 | GitHub Copilot CLI 1.0.119 with GPT-5.6 Sol |
+
+Copilot 1.0.103 and 1.0.107 omitted the native session start. Select 1.0.119 on the project PATH or use the matching Claude profile. Authenticated Linux runs still need qualification.
 
 ```sh
-backend=copilot-text
+backend=claude-text
 export COVEN_HARNESS_ADAPTER_MANIFEST="$PWD/shared/profiles/$backend.json"
 node harness.mjs preview "$workflow" --executor coven --bindings operator.bindings.json --json
 node harness.mjs run "$workflow" --executor coven --bindings operator.bindings.json --json
 ```
 
 Preview verifies the installed recipe digest, availability and versions before dispatch. Claude supplies a native initialization record with an empty tool list and plan permission. Copilot disables automatic updates, uses an explicit tool filter and supplies a native model checkpoint with an empty tool list. Its receipt records both the Coven ledger ID and the Copilot session ID. Registry acceptance and new product or version combinations require their own qualification.
+
+For `read-only-unverified`, inspect `runtime.observed` when available and follow `runtime.action`. A fresh refusal writes no journal. The host checks the recipe and versions again before each dispatch. To resume after drift, restore the original CLI, engine, backend and manifest and repeat the live run command with `--resume <run-id>`. Start a new run if the original environment is unavailable or an interrupted legacy run lacks runtime evidence.
+
+Use `node shared/qualify.mjs "$workflow" --run-dir "$runDir" --json` with the reported path and original home. Compare `preflight` (CLI version line including engine, backend version, profile and manifest SHA-256) with each completed attempt’s `nativeRuntime` (version and model). A null preflight means historical runtime details are unavailable.
 
 For an executable launched via `coven run <runtime>`, use the manifests and binary probes owned by [coven-runtimes](https://github.com/OpenCoven/coven-runtimes). Start with `conjure new`, validate with `conjure validate` and exercise the executable with `conjure test`.

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { lstat, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 
 export function incomplete(message) {
@@ -14,10 +15,29 @@ async function sessions(dir) {
   if (home === run || home.startsWith(run + sep)) throw new Error("Choose a ledger outside the run directory");
   const ledger = await lstat(join(home, "coven.sqlite3")).catch(() => undefined);
   if (!ledger?.isFile()) throw incomplete("Missing coven.sqlite3 in COVEN_HOME. Select the isolated home used for this run");
-  const result = spawnSync("coven", ["sessions", "--all", "--json"], {
-    encoding: "utf8", timeout: 30000, maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, COVEN_HOME: home },
-  });
+  // Even a sessions query can migrate a previous CLI's ledger. Give Coven a
+  // transactionally consistent private snapshot, never the operator's store.
+  const temp = await realpath(tmpdir());
+  if (temp === run || temp.startsWith(run + sep)) throw incomplete("Choose a temporary directory outside the run");
+  const scratch = await mkdtemp(join(temp, "qualification-ledger-"));
+  let result;
+  try {
+    const { DatabaseSync, backup } = await import("node:sqlite");
+    const db = new DatabaseSync(join(home, "coven.sqlite3"), { readOnly: true });
+    try {
+      await backup(db, join(scratch, "coven.sqlite3"));
+    } finally {
+      db.close();
+    }
+    result = spawnSync("coven", ["sessions", "--all", "--json"], {
+      encoding: "utf8", timeout: 30000, maxBuffer: 32 * 1024 * 1024,
+      env: { ...process.env, COVEN_HOME: scratch },
+    });
+  } catch (error) {
+    throw incomplete("Cannot snapshot the selected ledger: " + error.message);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
   if (result.status !== 0) {
     throw incomplete("Cannot read coven sessions --all --json: " + (result.error?.code ?? result.signal ?? result.status));
   }

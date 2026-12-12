@@ -145,7 +145,7 @@ export async function starterCLI(root: URL, workflow: Workflow, policy: Acceptan
 
     let executor: Executor;
     if (executorName === "scripted") executor = await scriptedFor();
-    else executor = new CovenExecutor({ harness: binding.harness ?? "claude", cwd: ROOT, requireTextOnly: policy.requiresTextOnly });
+    else executor = new CovenExecutor({ harness: binding.harness ?? "claude", cwd: ROOT, requireTextOnly: policy.requiresTextOnly, preflight: runtime?.observed });
 
     const controller = new AbortController();
     process.once("SIGINT", () => {

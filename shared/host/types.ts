@@ -86,13 +86,27 @@ export interface Assignment {
   allowedEffects: string[];
 }
 
+export interface Preflight {
+  profile: string;
+  coven: string;
+  backend: string;
+  manifestSha256: string;
+}
+
+export interface NativeRuntime {
+  version: string;
+  model: string;
+}
+
 export interface ExecutionOutput {
   text: string;
   sessionId?: string;
   backendSessionId?: string;
+  nativeRuntime?: NativeRuntime;
 }
 
 export interface Executor {
+  readonly preflight?: Preflight;
   readonly name: string;
   execute(assignment: Assignment, signal: AbortSignal): Promise<string | ExecutionOutput>;
 }
@@ -113,6 +127,7 @@ export interface AttemptRecord {
   outputDigest?: string;
   sessionId?: string;
   backendSessionId?: string;
+  nativeRuntime?: NativeRuntime;
   status: "dispatched" | "completed" | "failed" | "abandoned";
 }
 
