@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { runWorkflow } from "../../host/runner.ts";
+import { ScriptedExecutor } from "../../host/executors.ts";
+import workflow from "../../../starters/test-report/src/workflow.ts";
+import { policy } from "../../../starters/test-report/src/policy.ts";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+
+function scratch(t) {
+  const home = mkdtempSync(join(tmpdir(), "qualification-test-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+}
+
+function command(home, args, code = 0, cwd = root) {
+  const result = spawnSync(process.execPath, ["shared/qualify.mjs", ...args, "--json"], {
+    cwd, encoding: "utf8", env: { TMPDIR: home, HOME: home, PATH: home, COVEN_HOME: home },
+  });
+  assert.equal(result.status, code, result.stderr + result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.ok, code === 0);
+  const outcomes = [report.live ? "live-verified" : "offline-pass", "refused", "incomplete"];
+  assert.equal(report.outcome, outcomes[code]);
+  if (code) assert.ok(report.reason);
+  return report;
+}
+
+function snapshot(dir) {
+  return readdirSync(dir, { recursive: true }).sort().map(name => {
+    const file = join(dir, name);
+    const stat = statSync(file);
+    return [name, stat.mtimeMs, stat.isFile() && readFileSync(file)];
+  });
+}
+
+function inspect(home, dir, code = 0, starter = "test-report") {
+  const before = snapshot(dir);
+  const report = command(home, [starter, "--run-dir", dir], code);
+  assert.deepEqual(snapshot(dir), before);
+  return report;
+}
+
+function editJournal(dir, edit) {
+  const path = join(dir, "events.jsonl");
+  const events = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  edit(events);
+  writeFileSync(path, events.map(e => JSON.stringify(e)).join("\n") + "\n");
+}
+
+test("standalone report works without Coven and inspects without launching the builder", t => {
+  const home = scratch(t);
+  const cwd = join(home, "project");
+  const create = spawnSync(process.execPath, ["harness.mjs", "create", "test-report", cwd], { cwd: root });
+  assert.equal(create.status, 0, create.stderr.toString());
+  const run = command(home, ["test-report"], 0, cwd);
+  assert.equal(run.accepted.artifact, "report.json");
+  writeFileSync(join(cwd, "harness.mjs"), "throw Error('unexpected launch')");
+  assert.deepEqual(command(home, ["test-report", "--run-dir", run.runDir], 0, cwd), run);
+});
+
+test("article revisions, grouped inputs, policy evidence and input exports", t => {
+  const home = scratch(t);
+  const run = command(home, ["article-harness"]);
+  assert.equal(run.accepted.attemptId, "draft.a2");
+  assert.equal(run.review.attemptId, "review.a2");
+  assert.deepEqual(Object.keys(run.exports).sort(), ["claims.json", "draft.md"]);
+  for (const file of ["claims.json", "brief.md"]) {
+    const path = join(run.runDir, file);
+    const body = readFileSync(path);
+    writeFileSync(path, "changed");
+    assert.match(inspect(home, run.runDir, 1, "article-harness").reason, new RegExp(file));
+    writeFileSync(path, body);
+  }
+});
+
+test("reject contradictory or incomplete evidence without repair", t => {
+  const home = scratch(t);
+  const { runDir } = command(home, ["test-report"]);
+  const journal = readFileSync(join(runDir, "events.jsonl"));
+  for (const [edit, code, reason] of [
+    [events => events.splice(1, 0, { type: "run.cancelled" }), 1, /Conflicting/],
+    [events => events.pop(), 2, /Missing run.accepted/],
+    [events => events.push(events.at(-1)), 1, /Duplicate/],
+    [events => events[0].runId = "other", 1, /run ID/],
+    [events => events[0].workflowDigest = "other", 1, /workflow/],
+    [events => events.at(-2).reviewed = "other", 1, /Review target/],
+    [events => events.at(-1).files["receipt.json"] = "other", 1, /file digests/],
+    [events => events[3].read["summarize.output"] = "other", 1, /read digests/],
+  ]) {
+    editJournal(runDir, edit);
+    assert.match(inspect(home, runDir, code).reason, reason);
+    writeFileSync(join(runDir, "events.jsonl"), journal);
+  }
+  for (const file of ["inputs/results.json", "attempts/verify.a1.out", "report.json"]) {
+    const path = join(runDir, file);
+    const body = readFileSync(path);
+    writeFileSync(path, "changed");
+    assert.match(inspect(home, runDir, 1).reason, /digest|exported bytes/);
+    writeFileSync(path, body);
+  }
+});
+
+// Use the real host for journal, replay and receipt construction. Only the executor and ledger are synthetic.
+async function liveFixture(home, harness = "claude-text") {
+  const domain = join(root, "starters/test-report");
+  const scripted = await ScriptedExecutor.fromFile(join(domain, "fixtures/recorded.trace.json"), domain);
+  const sessions = [];
+  const executor = {
+    name: "coven:" + harness,
+    async execute(a, signal) {
+      const id = "ledger-" + a.attemptId;
+      sessions.push({ id, harness, familiar_id: a.familiar, status: "completed", exit_code: 0,
+        labels: ["harness:" + a.workflow, "run:" + a.runId, "attempt:" + a.attemptId] });
+      return { text: await scripted.execute(a, signal), sessionId: id,
+        backendSessionId: harness === "copilot-text" ? "provider-" + a.attemptId : undefined };
+    },
+  };
+  const options = { root: domain, workflow, policy, executor, bindings: { "test-reporting": "sage" }, runsDir: home };
+  const { runDir, runId } = await runWorkflow(options);
+  writeFileSync(join(home, "coven.sqlite3"), "");
+  writeFileSync(join(home, "coven"), `#!/bin/sh
+echo "$@" >> "$COVEN_HOME/calls"
+[ "$*" = "sessions --all --json" ] || exit 9
+/bin/cat "$COVEN_HOME/rows"
+`, { mode: 0o700 });
+  function save() { writeFileSync(join(home, "rows"), JSON.stringify({ sessions })); }
+  save();
+  return { runDir, runId, sessions, save, options };
+}
+
+test("Claude receipt without provider ID, unavailable ledger and contradictory sessions", async t => {
+  const home = scratch(t);
+  const { runDir, sessions, save } = await liveFixture(home);
+  assert.equal(inspect(home, runDir).sessions.length, 2);
+  const first = sessions[0];
+  for (const [change, code] of [
+    [{ id: "unrelated" }, 2], [{ familiar_id: "other" }, 1], [{ exit_code: 1 }, 1],
+    [{ status: "running" }, 1], [{ labels: first.labels.slice(1) }, 1],
+    [{ labels: [...first.labels, "run:other"] }, 1],
+    [{ labels: [...first.labels.slice(0, 2), "attempt:wrong"] }, 1],
+  ]) {
+    sessions[0] = { ...first, ...change };
+    save();
+    assert.match(inspect(home, runDir, code).reason, /session|ledger/);
+  }
+  rmSync(join(home, "coven"));
+  assert.match(inspect(home, runDir, 2).reason, /Cannot read coven sessions/);
+  assert.deepEqual(new Set(readFileSync(join(home, "calls"), "utf8").trim().split("\n")), new Set(["sessions --all --json"]));
+});
+
+test("interrupted Copilot review stays visible after successful replacement", async t => {
+  const home = scratch(t);
+  const { runDir, runId, sessions, save, options } = await liveFixture(home, "copilot-text");
+  editJournal(runDir, events => events.splice(4));
+  for (const name of ["report.json", "receipt.json", "attempts/verify.a1.out"]) rmSync(join(runDir, name));
+  Object.assign(sessions[1], { status: "running", exit_code: null });
+  save();
+  const interrupted = inspect(home, runDir, 2);
+  assert.equal(interrupted.interruptedSessions[0].sessions[0].status, "running");
+  await runWorkflow({ ...options, resume: runId });
+  save();
+  const report = inspect(home, runDir);
+  assert.equal(report.review.attemptId, "verify.a2");
+  assert.equal(report.interruptedSessions[0].status, "abandoned");
+  assert.equal(report.interruptedSessions[0].sessions[0].id, "ledger-verify.a1");
+  assert.equal(report.sessions[1].sessionId, "ledger-verify.a2");
+  assert.equal(report.sessions[1].backendSessionId, "provider-verify.a2");
+});
+
+
+test("host cancellation and refusal stay distinct, even without a receipt", async t => {
+  const home = scratch(t);
+  const domain = join(root, "starters/test-report");
+  const options = { root: domain, workflow, policy, runsDir: home, bindings: { "test-reporting": "sage" },
+    executor: new ScriptedExecutor({ steps: {
+      summarize: [{ output: [] }], verify: [{ output: { decision: "accept", findings: [] } }],
+    } }, domain) };
+  const cancelled = await runWorkflow({ ...options, signal: AbortSignal.abort() });
+  assert.equal(inspect(home, cancelled.runDir, 2).status, "cancelled");
+  const refused = await runWorkflow(options);
+  assert.match(inspect(home, refused.runDir, 1).reason, /acceptance refused/);
+});
+
+test("a second decision after a precommit crash can lead to just one acceptance", t => {
+  const home = scratch(t);
+  const { runDir } = command(home, ["test-report"]);
+  editJournal(runDir, events => events.splice(-1, 0, { type: "run.resumed" }, events.at(-2)));
+  assert.equal(inspect(home, runDir).status, "accepted");
+});
