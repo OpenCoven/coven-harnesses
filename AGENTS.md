@@ -15,6 +15,8 @@ node --test "starters/$workflow/tests/*.test.ts"
 
 Preview shows the bindings, execution order, limits and effects. Verify runs a recorded trace in a temporary directory and checks the accepted artifact against the receipt digest. Open the reported `runDir` to inspect the files. For a run stored under the starter's `runs/` directory, use `node harness.mjs run "$workflow" --json`. Inspect it with `node harness.mjs show "$workflow" <run-id>`. To resume an interrupted run, use `node harness.mjs run "$workflow" --resume <run-id> --json` with the original workflow, bindings and run directory.
 
+If the copy includes `shared/qualify.mjs`, run `node shared/qualify.mjs "$workflow" --json` for offline qualification. To inspect a saved run without dispatching work, use `node shared/qualify.mjs "$workflow" --run-dir <runDir> --json`, replacing `<runDir>` with the reported directory. For live evidence, select the same `COVEN_HOME` used for the run.
+
 ## Customize the domain
 
 Work inside `starters/$workflow/`. To derive another workflow from this copy, run `node harness.mjs create "$workflow" ../new-project --name new-project` from the standalone root, then change into the new project and repeat the commands above.
