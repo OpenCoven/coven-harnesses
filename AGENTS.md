@@ -1,5 +1,7 @@
 # Build a domain workflow
 
+Start with the artifact and a rule that can disprove it. A starter defines that rule and requests capabilities. The operator binds familiars. The shared host records attempts, verifies the reviewed output and publishes a receipt. The [illustrated walkthrough](docs/architecture/how-a-harness-works.md) travels with each copy. If you already have a standalone project, skip creation and verify it below.
+
 Use Node 22.18 or newer. From the repository root choose a directory under `starters/` and run `node harness.mjs create <starter> <new-directory> [--name <workflow>]`. The destination must be new. The optional name sets both the copied directory under `starters/` and the workflow identity in its receipt. Use lowercase letters, digits and hyphens, starting with a letter or digit. The builder expects the first property of the default export in `src/workflow.ts` to be the literal name of the starter.
 
 ## Verify the standalone copy

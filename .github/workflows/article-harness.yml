@@ -10,6 +10,8 @@ on:
       - "package.json"
       - "harness.mjs"
       - "AGENTS.md"
+      - "README.md"
+      - "docs/architecture/**"
       - ".github/workflows/article-harness.yml"
   push:
     branches: [main]
@@ -21,6 +23,8 @@ on:
       - "package.json"
       - "harness.mjs"
       - "AGENTS.md"
+      - "README.md"
+      - "docs/architecture/**"
       - ".github/workflows/article-harness.yml"
 
 permissions:

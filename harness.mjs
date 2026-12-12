@@ -37,7 +37,7 @@ async function main() {
     const copy = join(dest, "starters", name);
     await mkdir(dest);
     try {
-      for (const file of ["shared", "harness.mjs", "package.json", "AGENTS.md"]) {
+      for (const file of ["shared", "harness.mjs", "package.json", "AGENTS.md", "docs/architecture/how-a-harness-works.md"]) {
         await cp(join(root, file), join(dest, file), { recursive: true });
       }
       await cp(domain, copy, {

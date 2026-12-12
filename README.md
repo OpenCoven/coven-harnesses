@@ -4,6 +4,53 @@ Harnesses compatible with the OpenCoven substrate.
 
 A harness turns a domain brief into a recoverable run across familiars. The domain declares the *capabilities* it needs. The operator's Coven decides *which* familiars do the work. A shared host owns IDs, attempts, receipts, recovery and acceptance checks.
 
+[Follow one run from inputs to receipt](docs/architecture/how-a-harness-works.md) · [Build your first harness](#build-a-harness)
+
+## Who owns each decision?
+
+Use this map to locate a change before editing a workflow or adding an executable runtime. Run the same project from the CLI or the installed Cave terminal.
+
+```mermaid
+---
+config:
+  flowchart:
+    subGraphTitleMargin: {top: 4, bottom: 12}
+    padding: 8
+    nodeSpacing: 22
+    rankSpacing: 32
+    wrappingWidth: 140
+---
+flowchart TB
+    subgraph domain["Domain starter"]
+        rule["Steps + policy"]
+    end
+    subgraph operator["Operator"]
+        choice["Bindings + grants"]
+    end
+    rule --> entry
+    choice --> entry
+    entry["CLI or Cave"]
+    entry --> shared
+    subgraph shared["Shared host"]
+        plan["Bind capabilities"]
+        plan -->|Offline| trace["ScriptedExecutor"]
+        plan -->|Live| live["CovenExecutor"]
+    end
+    subgraph substrate["Coven substrate"]
+        cli["Enforce access"]
+    end
+    subgraph provider["External backend"]
+        runtime["Runtime binary"]
+    end
+    live -->|coven run| substrate
+    substrate --> provider
+    trace -->|Recorded turns| check
+    provider -->|Native evidence| check
+    check["Host verifies"] --> files["Artifact + receipt"]
+```
+
+A workflow requests capabilities. The operator decides who may exercise them, and Coven enforces access. The [executors](shared/host/executors.ts) supply responses to the same [host](shared/host/runner.ts). Only the host commits the output that passed the domain checks.
+
 ## Build a harness
 
 Use Node 22.18 or later. Create a standalone inventory workflow with your own name and verify it offline. Choose a new directory for each copy.
@@ -60,6 +107,8 @@ npm run preview && npm run demo && npm test
 ```
 
 None of the three needs a Coven or an install: the preview and demo use a bundled demo roster and a recorded trace.
+
+Run `node --test tests/builder/guide.test.mjs` to check the diagram structure and guide links in this checkout and its generated projects. For a visual check, render the four Mermaid fences in light and dark themes at phone and desktop widths.
 
 ## Design
 
