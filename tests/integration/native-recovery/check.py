@@ -1,4 +1,5 @@
 """Run with python3 tests/integration/native-recovery/check.py /path/to/native/coven."""
+import argparse
 import hashlib
 import json
 import os
@@ -6,7 +7,6 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -32,7 +32,7 @@ def snapshot(folder):
             for p in folder.rglob("*") if p.is_file()}
 
 
-def check(binary, home):
+def check(binary, home, start_first):
     node = Path(shutil.which("node"))
     (home / "coven").symlink_to(binary)
     worker = home / "recovery-worker"
@@ -72,7 +72,8 @@ def check(binary, home):
         assert ledger()[sid]["status"] == "running"
         return sid, child, parent
 
-    print(json.dumps({"version": call(binary, "--version").strip(), "fixture": True}), flush=True)
+    print(json.dumps(dict(version=call(binary, "--version").strip(), fixture=True,
+                          startBeforeResume=start_first)), flush=True)
     workflow = [node, HERE / "workflow.mjs", home / "runs"]
     control = launch(binary, "run", "recovery-fixture", "--familiar", "sage", "--permission",
                      "read-only", "--stream-json", "--archive", "--labels", "control", "control")
@@ -113,16 +114,19 @@ def check(binary, home):
         assert job.wait(timeout=30) == -signal.SIGKILL
         wait_for(lambda: not any(state(pid) for pid in group), "review process group death")
         observe("killed")
-        call(*workflow, folder.name)
-        observe("resumed")
+        for action in (["start", "resume"] if start_first else ["resume", "start"]):
+            if action == "start":
+                started = True
+                call(binary, "daemon", "start")
+                observe("started")
+            else:
+                call(*workflow, folder.name)
+                observe("resumed")
         journal = [json.loads(line) for line in events.read_text().splitlines()]
         assert sum(e["type"] == "run.accepted" for e in journal) == 1
         assert [e["attemptId"] for e in journal if e["type"] == "attempt.dispatched"] == [
             "summarize.a1", "verify.a1", "verify.a2"]
         assert [e["attemptId"] for e in journal if e["type"] == "attempt.abandoned"] == ["verify.a1"]
-        started = True
-        call(binary, "daemon", "start")
-        observe("started")
         call(binary, "daemon", "restart")
         observe("restarted")
         before = snapshot(folder), ledger()
@@ -143,7 +147,8 @@ def check(binary, home):
             exits = [e for e in history["events"] if e["kind"] == "exit"]
             assert len(exits) == 1, (sid, exits)
         assert samples[-1]["controlStatus"] == "completed"
-        assert all(s["reviewStatus"] == "orphaned" for s in samples[-3:])
+        startup = next(i for i, s in enumerate(samples) if s["phase"] == "started")
+        assert all(s["reviewStatus"] == "orphaned" for s in samples[startup:])
         assert all(s["controlStatus"] == "running" for s in samples[:-1]), "live control falsely orphaned"
     finally:
         for proc in (job, control):
@@ -159,5 +164,12 @@ def check(binary, home):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without Python optimization so assertions are enabled")
-    with tempfile.TemporaryDirectory(prefix="recover-", dir="/tmp") as scratch:
-        check(Path(sys.argv[1]).resolve(strict=True), Path(scratch).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--cycles", type=int, default=1, help="alternate startup before and after resume")
+    options = parser.parse_args()
+    if options.cycles < 1:
+        parser.error("cycles must be positive")
+    for index in range(options.cycles):
+        with tempfile.TemporaryDirectory(prefix="recover-", dir="/tmp") as scratch:
+            check(options.binary.resolve(strict=True), Path(scratch).resolve(), index % 2 == 1)
