@@ -715,6 +715,40 @@ test("exports are staged, committed by run.accepted, and only then moved into th
   assert.equal((await events(runDir)).length, evs.length, "finishing the move journals nothing");
 });
 
+test("accepted resume checks already moved exports and the complete commit before returning", async () => {
+  const root = await scratchRoot();
+  const executor = await scripted("desktop", root);
+  const options = { root, workflow, bindings: BINDINGS, executor };
+  const { runId, runDir } = await runWorkflow(options);
+  const resume = () => runWorkflow({ ...options, resume: runId });
+  const journal = join(runDir, "events.jsonl");
+  const original = await readFile(journal, "utf8");
+  const draft = join(runDir, "draft.md");
+  const bytes = await readFile(draft);
+  await writeFile(draft, "changed");
+  await assert.rejects(resume(), /draft\.md.*digest/);
+  assert.equal(await readFile(draft, "utf8"), "changed");
+  await writeFile(draft, bytes);
+  const receipt = join(runDir, "receipt.json");
+  await rename(receipt, receipt + ".saved");
+  await assert.rejects(resume(), /receipt\.json/);
+  await rename(receipt + ".saved", receipt);
+  assert.equal(await readFile(journal, "utf8"), original);
+  const rows = await events(runDir);
+  const commit = rows.at(-1);
+  const attempt = commit.artifactAttempt;
+  commit.artifactAttempt = "draft.a1";
+  await writeFile(journal, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+  await assert.rejects(resume(), /manifest/);
+  commit.artifactAttempt = attempt;
+  delete rows.at(-1).files["claims.json"];
+  await writeFile(journal, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+  await assert.rejects(resume(), /manifest/);
+  await writeFile(journal, original);
+  assert.equal((await resume()).status, "accepted");
+  assert.equal(await readFile(journal, "utf8"), original);
+});
+
 test("a crash before run.accepted leaves nothing that looks accepted, and resume redoes the acceptance", async () => {
   const root = await scratchRoot();
   const first = await runWorkflow({ root, workflow, bindings: BINDINGS, executor: await scripted("desktop", root) });

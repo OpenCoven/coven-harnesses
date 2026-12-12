@@ -7,7 +7,7 @@ import { matchesNative } from "./qualification.ts";
 // can be resumed by replaying its journal. In a full Coven deployment the
 // daemon ledger is the execution record of authority; this journal is the
 // starter's local, inspectable export.
-import { appendFile, copyFile, mkdir, readFile, rename, rm, truncate, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, lstat, mkdir, readFile, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { parseDecision, sha256, workflowDigest } from "./validate.ts";
@@ -234,8 +234,26 @@ async function workOn(
     }
     if (state.terminal?.status === "accepted") {
       // The commit is journaled; a process that died while moving the exports is finished here.
-      const accepted = events.findLast((e) => e.type === "run.accepted");
-      if (accepted?.files) await promote(runDir, accepted.files as Record<string, string>);
+      const commits = events.filter((e) => e.type === "run.accepted");
+      const [accepted] = commits;
+      const reviewer = state.attempts.get(accepted.acceptance as string);
+      const step = reviewer && wf.steps[reviewer.step];
+      if (commits.length !== 1 || !step || !isDecideStep(step) || reviewer?.status !== "completed") {
+        throw new Error("Expected one run.accepted with a completed reviewer");
+      }
+      const files = accepted.files as Record<string, string>;
+      const expected = [...Object.keys(step.on.accept.export), ...Object.keys(wf.inputExports ?? {}), "receipt.json"];
+      const producer = step.on.requestChanges.returnTo;
+      const reviewed = state.outputs.get(producer);
+      if (!files || Object.keys(files).length !== expected.length ||
+          expected.some(file => !Object.hasOwn(files, file)) ||
+          !reviewed || reviewed.attemptId !== accepted.artifactAttempt ||
+          sha256(reviewed.content) !== accepted.artifactSha256 ||
+          reviewer.read[producer + ".output"] !== accepted.artifactSha256 ||
+          files[reviewedExport(step)!] !== accepted.artifactSha256) {
+        throw new Error("Invalid run.accepted export manifest");
+      }
+      await promote(runDir, files);
     }
     // More time reopens a run that ended on its deadline. Any other ending stands.
     const reopen = opts.extendDeadlineMs !== undefined && state.terminal?.cause === "deadline";
@@ -612,24 +630,36 @@ function digestsOf(files: Record<string, string>): Record<string, string> {
 /**
  * Move the staged exports of an accepted run into its folder. `files` is what
  * run.accepted journaled, file name -> sha256. Safe to repeat: a file that has
- * already been moved is skipped, and once nothing is staged it does nothing.
+ * already been moved must still match the commit at its final location.
  */
 async function promote(runDir: string, files: Record<string, string>) {
   const staged = join(runDir, STAGED);
+  const staging = await statIfPresent(staged);
+  if (staging && !staging.isDirectory()) throw new Error("Expected a local staging directory");
+  const pending: string[] = [];
   for (const [file, digest] of Object.entries(files)) {
-    let body: string;
-    try {
-      body = await readFile(join(staged, file), "utf8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw err;
+    const source = join(staged, file);
+    const stagedFile = staging && await statIfPresent(source);
+    const path = stagedFile ? source : join(runDir, file);
+    const stat = stagedFile ?? await lstat(path);
+    if (!stat.isFile() || sha256(await readFile(path)) !== digest) {
+      throw new Error(`${file}: export does not match the digest journaled in run.accepted`);
     }
-    if (sha256(body) !== digest) {
-      throw new Error(`${file}: the staged export does not match the digest journaled in run.accepted`);
-    }
+    if (stagedFile) pending.push(file);
+  }
+  for (const file of pending) {
     await rename(join(staged, file), join(runDir, file));
   }
-  await rm(staged, { recursive: true, force: true });
+  if (staging) await rm(staged, { recursive: true, force: true });
+}
+
+async function statIfPresent(path: string) {
+  try {
+    return await lstat(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    return undefined;
+  }
 }
 
 /** The run.started event of an existing run: what the run was started with. */
