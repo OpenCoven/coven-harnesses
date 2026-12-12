@@ -241,3 +241,43 @@ test("a Copilot provider identity cannot be reused across completed attempts", a
   const { runDir } = await liveFixture(home, "copilot-text", undefined, () => "repeated");
   assert.match(inspect(home, runDir, 1).reason, /distinct Copilot/);
 });
+
+test("inspection of a closed WAL ledger cannot create SQLite sidecars", async t => {
+  const home = scratch(t);
+  const { runDir } = await liveFixture(home);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(home, "coven.sqlite3"));
+  db.exec("PRAGMA journal_mode=WAL; CREATE TABLE sentinel(value);");
+  db.close();
+  const files = () => readdirSync(home).filter(f => f.startsWith("coven.sqlite3")).sort();
+  assert.deepEqual(files(), ["coven.sqlite3"]);
+  inspect(home, runDir);
+  assert.deepEqual(files(), ["coven.sqlite3"]);
+});
+
+test("a private ledger includes committed WAL frames and leaves the live index untouched", async t => {
+  const home = scratch(t);
+  const { runDir } = await liveFixture(home);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(home, "coven.sqlite3"));
+  t.after(() => db.close());
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE sentinel(value); INSERT INTO sentinel VALUES(42);");
+  writeFileSync(join(home, "coven"), `#!${process.execPath}
+const db = new (require("node:sqlite").DatabaseSync)(process.env.COVEN_HOME + "/coven.sqlite3");
+if (db.prepare("SELECT value FROM sentinel").get().value !== 42) process.exit(1);
+db.close();
+console.log(require("node:fs").readFileSync(process.env.HOME + "/rows", "utf8"));
+`);
+  const files = () => snapshot(home).filter(([name]) => name.startsWith("coven.sqlite3"));
+  const before = files();
+  assert.ok(before.some(([name]) => name.endsWith("-wal")));
+  inspect(home, runDir);
+  assert.deepEqual(files(), before);
+});
+
+test("inspection refuses a pending rollback journal", async t => {
+  const home = scratch(t);
+  const { runDir } = await liveFixture(home);
+  writeFileSync(join(home, "coven.sqlite3-journal"), "pending");
+  assert.match(inspect(home, runDir, 2).reason, /Rollback journal/);
+});
