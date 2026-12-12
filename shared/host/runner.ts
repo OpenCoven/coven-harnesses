@@ -1,3 +1,4 @@
+import { matchesNative } from "./qualification.ts";
 // The starter host: schedules steps, versions outputs by attempt, journals
 // every transition, and records acceptance only after mechanical checks pass.
 //
@@ -158,6 +159,7 @@ async function workOn(
   staleLock: number | undefined,
 ): Promise<RunResult> {
   const wf = opts.workflow;
+  const preflight = opts.executor.preflight;
   const journal = join(runDir, "events.jsonl");
   const signal = opts.signal ?? new AbortController().signal;
   const paths = wf.inputs;
@@ -216,7 +218,20 @@ async function workOn(
           .join(", ")}). Restore coven.bindings.json or start a new run.`,
       );
     }
+    if ("preflight" in started || "runtimeDigest" in started) {
+      if (!preflight || !started.preflight || workflowDigest(started.preflight) !== started.runtimeDigest ||
+          workflowDigest(preflight) !== started.runtimeDigest) {
+        throw new Error("Runtime changed. Restore the original CLI, backend and manifest or start a new run.");
+      }
+    }
     await replay(events, state, runDir, wf);
+    if (preflight && started.preflight) {
+      for (const attempt of state.attempts.values()) {
+        if (attempt.status === "completed" && !matchesNative(preflight, attempt.nativeRuntime)) {
+          throw new Error("Stored native runtime evidence disagrees with preflight");
+        }
+      }
+    }
     if (state.terminal?.status === "accepted") {
       // The commit is journaled; a process that died while moving the exports is finished here.
       const accepted = events.findLast((e) => e.type === "run.accepted");
@@ -226,6 +241,9 @@ async function workOn(
     const reopen = opts.extendDeadlineMs !== undefined && state.terminal?.cause === "deadline";
     if (state.terminal && state.terminal.status !== "interrupted" && !reopen) {
       return result(runId, runDir, state.terminal.status, state, state.terminal.reason);
+    }
+    if (preflight && !started.preflight) {
+      throw new Error("This legacy run has no runtime evidence. Start a new run to use the selected runtime.");
     }
     // The budget belongs to the run. Past it, only the operator can add time,
     // and a resume without that changes nothing: the run stays resumable.
@@ -278,6 +296,7 @@ async function workOn(
         runId,
         workflow: wf.name,
         workflowDigest: digest,
+        preflight, runtimeDigest: preflight ? workflowDigest(preflight) : undefined,
         deadlineMs,
         executor: opts.executor.name,
         bindings: opts.bindings,
@@ -430,12 +449,13 @@ async function workOn(
       if (typeof result !== "string") {
         rec.sessionId = result.sessionId;
         rec.backendSessionId = result.backendSessionId;
+        rec.nativeRuntime = result.nativeRuntime;
       }
       await writeFile(join(runDir, "attempts", `${attemptId}.out`), output);
       rec.status = "completed";
       rec.outputDigest = sha256(output);
       state.outputs.set(id, { attemptId, content: output });
-      await emit("attempt.completed", { attemptId, outputDigest: rec.outputDigest, sessionId: rec.sessionId, backendSessionId: rec.backendSessionId });
+      await emit("attempt.completed", { attemptId, outputDigest: rec.outputDigest, sessionId: rec.sessionId, backendSessionId: rec.backendSessionId, nativeRuntime: rec.nativeRuntime });
     } catch (err) {
       rec.status = "failed";
       await emit("attempt.failed", { attemptId, error: String((err as Error)?.message ?? err) });
@@ -549,6 +569,7 @@ async function workOn(
       acceptedAt: new Date().toISOString(),
       executor: opts.executor.name,
       ...domain?.metadata,
+      preflight,
       accepted: { artifact: reviewedExport(step), attemptId: reviewed.attemptId, sha256: sha256(reviewed.content) },
       acceptance: {
         attemptId: acceptanceId,
@@ -719,6 +740,7 @@ async function replay(events: Event[], state: State, runDir: string, wf: Workflo
         rec.outputDigest = ev.outputDigest as string;
         if (typeof ev.sessionId === "string") rec.sessionId = ev.sessionId;
         if (typeof ev.backendSessionId === "string") rec.backendSessionId = ev.backendSessionId;
+        if (ev.nativeRuntime) rec.nativeRuntime = ev.nativeRuntime as AttemptRecord["nativeRuntime"];
         const content = await readFile(join(runDir, "attempts", `${attemptId}.out`), "utf8");
         if (sha256(content) !== rec.outputDigest) {
           throw new Error(`${attemptId}: stored output does not match its journaled digest`);

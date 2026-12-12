@@ -7,12 +7,22 @@ const args = process.argv.slice(2);
 const home = process.env.COVEN_HOME;
 const file = name => join(home, name);
 const emit = value => console.log(JSON.stringify(value));
-const records = () => fs.readdirSync(home).filter(f => f.endsWith(".row"))
-  .map(f => JSON.parse(fs.readFileSync(file(f))));
+// Store synthetic rows in the database so qualification can inspect a private
+// snapshot. Close before waiting for signals, like a completed transaction.
+const { DatabaseSync } = require("node:sqlite");
+function withLedger(fn) {
+  const db = new DatabaseSync(file("coven.sqlite3"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("CREATE TABLE IF NOT EXISTS fixture (id TEXT PRIMARY KEY, data TEXT)");
+    return fn(db);
+  } finally {
+    db.close();
+  }
+}
+const records = () => withLedger(db => db.prepare("SELECT data FROM fixture").all().map(row => JSON.parse(row.data)));
 function save(row) {
-  const temp = file(row.id + ".tmp");
-  fs.writeFileSync(temp, JSON.stringify(row));
-  fs.renameSync(temp, file(row.id + ".row"));
+  withLedger(db => db.prepare("INSERT OR REPLACE INTO fixture VALUES (?, ?)").run(row.id, JSON.stringify(row)));
 }
 
 switch (args[0]) {
@@ -42,7 +52,6 @@ switch (args[0]) {
     } else emit({ status: fs.existsSync(file("daemon")) ? "running" : "stopped" });
     break;
   case "run": {
-    fs.closeSync(fs.openSync(file("coven.sqlite3"), "a"));
     const labels = args[args.indexOf("--labels") + 1].split(",");
     const row = { id: randomUUID(), familiar_id: "sage", harness: args[1], labels, status: "running", exit_code: null };
     save(row);
