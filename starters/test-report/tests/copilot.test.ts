@@ -18,7 +18,7 @@ function envelope(turn: string, changes = {}) {
 }
 
 test("Copilot PTY chunks bind the native final answer to both session IDs", () => {
-  assert.deepEqual(parseCopilotResult(envelope(fixture)), {text: "READY", sessionId: ledger, backendSessionId: native});
+  assert.deepEqual(parseCopilotResult(envelope(fixture)), {text: "READY", sessionId: ledger, backendSessionId: native, nativeRuntime: { version: "1.0.119", model: "gpt-5.6-sol" }});
 });
 
 test("Copilot refuses missing or contradictory native evidence", () => {

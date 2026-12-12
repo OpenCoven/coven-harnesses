@@ -1,5 +1,8 @@
 // Executors turn an Assignment into text. The host never trusts an executor
 // for identity, authority or acceptance: those are checked by the host.
+import { isDeepStrictEqual } from "node:util";
+import { matchesNative, qualifyTextOnly } from "./qualification.ts";
+import type { NativeRuntime, Preflight } from "./types.ts";
 import { parseCopilotResult } from "./copilot.ts";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -125,18 +128,28 @@ export interface CovenExecutorOptions {
   /** Override the CLI binary, e.g. for tests. */
   bin?: string;
   requireTextOnly?: boolean;
+  preflight?: Preflight;
 }
 
 export class CovenExecutor implements Executor {
   readonly name: string;
   private opts: CovenExecutorOptions;
+  readonly preflight?: Preflight;
 
   constructor(opts: CovenExecutorOptions) {
     this.opts = opts;
+    this.preflight = opts.preflight;
     this.name = `coven:${opts.harness}`;
   }
 
-  execute(a: Assignment, signal: AbortSignal): Promise<ExecutionOutput> {
+  async execute(a: Assignment, signal: AbortSignal): Promise<ExecutionOutput> {
+    if (this.preflight) {
+      const current = await qualifyTextOnly(this.opts.harness);
+      if (!current.ok || !isDeepStrictEqual(current.observed, this.preflight)) {
+        throw new Error("Runtime changed before dispatch. Restore the original CLI, backend and manifest before resuming.");
+      }
+      signal.throwIfAborted();
+    }
     const prompt = buildPrompt(a);
     const bytes = Buffer.byteLength(prompt);
     if (bytes > MAX_PROMPT_BYTES) {
@@ -182,7 +195,9 @@ export class CovenExecutor implements Executor {
         const text = this.opts.harness === "copilot-text"
           ? parseCopilotResult(stdout)
           : parseCovenResult(stdout, this.opts.requireTextOnly);
-        if (code === 0 && text !== null) resolve(text);
+        if (code === 0 && text && this.preflight && !matchesNative(this.preflight, text.nativeRuntime)) {
+          reject(new Error("Native runtime evidence missing or inconsistent with preflight"));
+        } else if (code === 0 && text !== null) resolve(text);
         else reject(new Error(`coven run exited ${code}: ${(stderr || stdout).trim().slice(-400)}`));
       });
     });
@@ -199,6 +214,7 @@ export function parseCovenResult(jsonl: string, requireTextOnly = false): Execut
   let sessionId: string | undefined;
   let terminal: ExecutionOutput | null = null;
   let ended = false;
+  let nativeRuntime: NativeRuntime | undefined;
   let confirmedTextOnly = false;
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
@@ -223,13 +239,21 @@ export function parseCovenResult(jsonl: string, requireTextOnly = false): Execut
     }
     if (requireTextOnly && event.type === "system" && event.subtype === "init") {
       if (!Array.isArray(event.tools) || event.tools.length !== 0) return null;
-      if (event.permissionMode === "plan") confirmedTextOnly = true;
+      if (event.permissionMode !== undefined && event.permissionMode !== "plan") return null;
+      if (event.permissionMode === "plan") {
+        if (!event.session_id) return null;
+        if (confirmedTextOnly) return null;
+        confirmedTextOnly = true;
+        if (event.claude_code_version) nativeRuntime = { version: event.claude_code_version, model: event.model };
+      }
     }
     if (event.type === "assistant" && Array.isArray(event.message?.content)) {
+      if (requireTextOnly && event.message.content.some((block: {type?: string}) => block?.type === "tool_use")) return null;
       const blocks = event.message.content.filter((b: {type?: string; text?: string} | null) => b?.type === "text" && typeof b.text === "string");
       assistant = blocks.map((b: {text: string}) => b.text).join("");
     }
     if (event.type === "result") {
+      if (requireTextOnly && (!confirmedTextOnly || event.session_id !== sessionId)) return null;
       ended = true;
       if (event.is_error === true || (event.subtype !== undefined && event.subtype !== "success")) return null;
       if (event.subtype !== "success" && event.is_error !== false) return null;
@@ -237,5 +261,6 @@ export function parseCovenResult(jsonl: string, requireTextOnly = false): Execut
       if (text?.trim()) terminal = { text, sessionId };
     }
   }
+  if (terminal && nativeRuntime) terminal.nativeRuntime = nativeRuntime;
   return requireTextOnly && (!confirmedTextOnly || !sessionId) ? null : terminal;
 }

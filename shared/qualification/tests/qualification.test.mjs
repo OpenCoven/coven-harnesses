@@ -107,17 +107,18 @@ test("reject contradictory or incomplete evidence without repair", t => {
 });
 
 // Use the real host for journal, replay and receipt construction. Only the executor and ledger are synthetic.
-async function liveFixture(home, harness = "claude-text") {
+async function liveFixture(home, harness = "claude-text", preflight) {
   const domain = join(root, "starters/test-report");
   const scripted = await ScriptedExecutor.fromFile(join(domain, "fixtures/recorded.trace.json"), domain);
   const sessions = [];
   const executor = {
-    name: "coven:" + harness,
+    name: "coven:" + harness, preflight,
     async execute(a, signal) {
       const id = "ledger-" + a.attemptId;
       sessions.push({ id, harness, familiar_id: a.familiar, status: "completed", exit_code: 0,
         labels: ["harness:" + a.workflow, "run:" + a.runId, "attempt:" + a.attemptId] });
       return { text: await scripted.execute(a, signal), sessionId: id,
+        nativeRuntime: preflight && { version: "2.1.346", model: "claude-opus-5-5" },
         backendSessionId: harness === "copilot-text" ? "provider-" + a.attemptId : undefined };
     },
   };
@@ -125,9 +126,10 @@ async function liveFixture(home, harness = "claude-text") {
   const { runDir, runId } = await runWorkflow(options);
   writeFileSync(join(home, "coven.sqlite3"), "");
   writeFileSync(join(home, "coven"), `#!/bin/sh
-echo "$@" >> "$COVEN_HOME/calls"
+[ "$COVEN_HOME" != "$HOME" ] || exit 8
+echo "$@" >> "$HOME/calls"
 [ "$*" = "sessions --all --json" ] || exit 9
-/bin/cat "$COVEN_HOME/rows"
+/bin/cat "$HOME/rows"
 `, { mode: 0o700 });
   function save() { writeFileSync(join(home, "rows"), JSON.stringify({ sessions })); }
   save();
@@ -137,7 +139,9 @@ echo "$@" >> "$COVEN_HOME/calls"
 test("Claude receipt without provider ID, unavailable ledger and contradictory sessions", async t => {
   const home = scratch(t);
   const { runDir, sessions, save } = await liveFixture(home);
-  assert.equal(inspect(home, runDir).sessions.length, 2);
+  const historical = inspect(home, runDir);
+  assert.equal(historical.preflight, null);
+  assert.equal(historical.sessions.length, 2);
   const first = sessions[0];
   for (const [change, code] of [
     [{ id: "unrelated" }, 2], [{ familiar_id: "other" }, 1], [{ exit_code: 1 }, 1],
@@ -192,4 +196,42 @@ test("a second decision after a precommit crash can lead to just one acceptance"
   const { runDir } = command(home, ["test-report"]);
   editJournal(runDir, events => events.splice(-1, 0, { type: "run.resumed" }, events.at(-2)));
   assert.equal(inspect(home, runDir).status, "accepted");
+});
+
+test("runtime evidence is required throughout a qualified run and survives resume", async t => {
+  const home = scratch(t);
+  const preflight = {
+    profile: "claude-text", coven: "coven v0.5.3 (engine coven-code 0.9.4, pinned 0.9.3)",
+    backend: "2.1.346 (Claude Code)", manifestSha256: "a181d8e4710ce2f95470c786b8e0682dc8a762ea9ec6b7a238a7eb7814f51315",
+  };
+  const { runDir, runId, options, save, sessions } = await liveFixture(home, preflight.profile, preflight);
+  assert.deepEqual(inspect(home, runDir).preflight, preflight);
+  const path = join(runDir, "events.jsonl");
+  const journal = readFileSync(path);
+  for (const edit of [
+    events => delete events[0].preflight,
+    events => delete events[0].runtimeDigest,
+    events => events[0].preflight.coven += " changed",
+    events => delete events[2].nativeRuntime,
+    events => events[2].nativeRuntime.version = "2.1.345",
+    events => events[2].nativeRuntime.model = "changed",
+  ]) {
+    editJournal(runDir, edit);
+    assert.match(inspect(home, runDir, 1).reason, /runtime|attempts/i);
+    writeFileSync(path, journal);
+  }
+  editJournal(runDir, events => events.splice(4));
+  for (const name of ["report.json", "receipt.json", "attempts/verify.a1.out"]) rmSync(join(runDir, name));
+  Object.assign(sessions[1], { status: "running", exit_code: null });
+  const before = snapshot(runDir);
+  const other = { ...preflight, coven: "coven v0.5.2", backend: "2.1.345 (Claude Code)" };
+  await assert.rejects(runWorkflow({ ...options, resume: runId, executor: { ...options.executor, preflight: other } }), /Runtime changed/);
+  assert.deepEqual(snapshot(runDir), before);
+  assert.equal(sessions.length, 2);
+  await runWorkflow({ ...options, resume: runId });
+  save();
+  const report = inspect(home, runDir);
+  assert.deepEqual(report.preflight, preflight);
+  assert.equal(report.review.attemptId, "verify.a2");
+  assert.equal(report.attempts[0].nativeRuntime.version, "2.1.346");
 });

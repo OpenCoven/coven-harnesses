@@ -62,7 +62,7 @@ export function parseCopilotResult(stdout: string): ExecutionOutput | null {
         checkedTools = true;
       }
     }
-    return answer && successfulCall && finalCall && checkedTools ? {text: answer, sessionId: init.session_id, backendSessionId: nativeId} : null;
+    return answer && successfulCall && finalCall && checkedTools ? {text: answer, sessionId: init.session_id, backendSessionId: nativeId, nativeRuntime: { version: first.data.copilotVersion, model }} : null;
   } catch {
     return null;
   }
