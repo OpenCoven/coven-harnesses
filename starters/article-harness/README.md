@@ -4,7 +4,7 @@ A starter for OpenCoven harnesses. You describe the work, supply sources and a r
 
 The example writes a ~150-word launch note for **Quill**, a fictional editor. Draft recovery has shipped on desktop. On mobile it is only planned. The reviewer lists each availability claim with the passage that supports it. The host accepts the run only if every listed passage appears word for word in the source it cites.
 
-> Status: v0.1 starter, built from Nova's [canonical harness template proposal](../../docs/proposals/canonical-harness-template.md). The offline demo and tests are verified. Dispatch to live familiars through `coven run` has had **three accepted end-to-end runs**: two against an isolated `COVEN_HOME`, one of them killed mid-review and resumed, and one against the shared `~/.coven` with the daemon running. See [Status and limits](#status-and-limits).
+> Status: v0.1 starter, built from Nova's [canonical harness template proposal](https://github.com/OpenCoven/coven-harnesses/blob/main/docs/proposals/canonical-harness-template.md). The offline demo and tests are verified. Dispatch to live familiars through `coven run` has had **three accepted end-to-end runs**: two against an isolated `COVEN_HOME`, one of them killed mid-review and resumed, and one against the shared `~/.coven` with the daemon running. See [Status and limits](#status-and-limits).
 
 ## Requirements
 
