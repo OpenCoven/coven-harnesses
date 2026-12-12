@@ -49,3 +49,16 @@ node shared/qualify.mjs "$workflow" --run-dir "$run" --json
 ## Released behavior
 
 Coven CLI 0.5.3 on macOS arm64 marked both the dead review and the live control orphaned at startup. Releasing the control allowed it to finish normally. A final ledger snapshot alone misses the false orphan. Keep [#7](https://github.com/OpenCoven/coven-harnesses/issues/7) open until a released binary passes the control check. [Coven #2019](https://github.com/OpenCoven/coven/issues/2019) tracks native ownership. The harness never repairs ledger records.
+
+### macOS matrix for Coven 0.5.3
+
+The CLI and installed Cave 0.5.24 terminal ran the same standalone inventory project on macOS 27.2.1 arm64 with Node 24.22.0 and engine 0.9.4. Both providers also exercised the report through the CLI. All accepted inventory exports contained exactly B = −3, C = +2 and D = +4. The unchanged A entry was absent.
+
+| Backend | Receipt, refusal and workflow cancellation | Native state after cancellation | Replacement review | Control at daemon startup |
+|---|---|---|---|---|
+| Claude Code 2.1.346 | Passed | Failed | Passed | Falsely orphaned |
+| Copilot CLI 1.0.125, GPT-5.6 Sol | Passed | Running at observation | Passed | Falsely orphaned |
+
+Claude supplied an empty tool list, read-only envelope and native plan mode. Copilot supplied an independent session ID, selected model, successful final call, empty tool checkpoint, no tool requests and an exit-zero result. The effective recipe digests were unchanged. Copilot 1.0.125 is qualified only with CLI 0.5.3. The 1.0.107 default lacked the required native start record. A provider returning text alone cannot establish eligibility.
+
+On CLI 0.5.2, the report also passed refusal, success, cancellation and replacement with Claude 2.1.345 and Copilot 1.0.119. Both controls were falsely orphaned. Ubuntu 24.04 arm64 passed the synthetic recovery test and offline inventory qualification. No authenticated Linux result is claimed.
