@@ -70,3 +70,16 @@ jobs:
           node harness.mjs preview test-report --json
           node --test 'starters/test-report/tests/*.test.ts'
           node harness.mjs verify test-report
+          node shared/qualify.mjs test-report --json
+      - name: Builder, portable qualification and standalone inventory integration
+        working-directory: .
+        run: |
+          node --test 'tests/builder/*.test.mjs'
+          node --test 'shared/qualification/tests/*.test.mjs'
+          node --test 'tests/integration/*.test.mjs'
+      - name: Test the inventory suite from a standalone copy
+        working-directory: .
+        run: |
+          node harness.mjs create inventory-variance "$RUNNER_TEMP/inventory-project"
+          cd "$RUNNER_TEMP/inventory-project"
+          node --test 'starters/inventory-variance/tests/*.test.ts'
