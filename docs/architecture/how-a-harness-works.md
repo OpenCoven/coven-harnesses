@@ -80,6 +80,7 @@ Make these edits under `starters/large-gaps/`.
 node --test starters/large-gaps/tests/*.test.ts
 node harness.mjs verify large-gaps
 node shared/qualify.mjs large-gaps --json
+node shared/conformance.mjs large-gaps --json
 ```
 
 The correct export contains only B and D. Changing the recorded output alone cannot implement the rule. The policy must independently reject a plausible answer that includes the two small discrepancies.

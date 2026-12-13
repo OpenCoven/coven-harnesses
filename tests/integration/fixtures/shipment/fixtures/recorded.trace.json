@@ -1,0 +1,48 @@
+{
+  "steps": {
+    "dispatch": [
+      {
+        "delayMs": 100,
+        "output": "10"
+      }
+    ],
+    "arrival": [
+      {
+        "delayMs": 100,
+        "output": "8"
+      }
+    ],
+    "balance": [
+      {
+        "output": {
+          "sent": 10,
+          "received": 8,
+          "missing": -2
+        }
+      },
+      {
+        "output": {
+          "sent": 10,
+          "received": 8,
+          "missing": 2
+        }
+      }
+    ],
+    "review": [
+      {
+        "output": {
+          "decision": "requestChanges",
+          "findings": [
+            "Reverse the subtraction."
+          ]
+        }
+      },
+      {
+        "output": {
+          "decision": "accept",
+          "findings": []
+        }
+      }
+    ]
+  }
+}
