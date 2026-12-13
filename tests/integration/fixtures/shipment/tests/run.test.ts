@@ -15,7 +15,21 @@ test("reuse both totals and bind the revised balance after interruption", async 
   t.after(() => rm(runsDir, { recursive: true, force: true }));
   const trace = JSON.parse(await readFile(join(root, "fixtures/recorded.trace.json"), "utf8"));
   trace.steps.review.unshift({ fail: "interrupt" });
+  // Hold the first producer until its sibling starts, even on a busy machine.
+  const bothStarted = Promise.withResolvers<void>();
+  const pending = new Set(["dispatch", "arrival"]);
   const executor = new ScriptedExecutor(trace, root);
+  const replay = executor.execute.bind(executor);
+  executor.execute = async (assignment, signal) => {
+    if (pending.delete(assignment.step)) {
+      if (!pending.size) bothStarted.resolve();
+      else {
+        const timer = setTimeout(() => bothStarted.reject(new Error("Producers did not overlap")), 15000);
+        try { await bothStarted.promise; } finally { clearTimeout(timer); }
+      }
+    }
+    return replay(assignment, signal);
+  };
   const options = { root, runsDir, workflow, policy, executor, bindings: { shipping: "sage", receiving: "sage", audit: "sage" } };
   const first = await runWorkflow(options);
   assert.equal(first.status, "interrupted");

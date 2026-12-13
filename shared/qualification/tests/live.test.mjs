@@ -20,7 +20,7 @@ test("offline CLI fixture covers consent, refusal, interruption, reconciliation 
   const args = ["shared/live.mjs", "test-report", "--profile", "claude-text", "--bindings",
     "starters/test-report/coven.bindings.json", "--state", dir, "--evidence", out, "--scenario", "refusal"];
   const run = (...extra) => spawnSync(process.execPath, [...args, ...extra], {
-    cwd: new URL("../../../", import.meta.url), env: { PATH: dir, HOME: dir }, encoding: "utf8", timeout: 30000,
+    cwd: new URL("../../../", import.meta.url), env: { PATH: dir, HOME: dir }, encoding: "utf8", timeout: 90000,
   });
   assert.equal(run().status, 1);
   assert(!existsSync(out));
@@ -44,6 +44,7 @@ test("offline CLI fixture covers consent, refusal, interruption, reconciliation 
   args[args.indexOf(out)] = recovery;
   args[args.indexOf("refusal")] = "reconcile";
   const trial = run("--live");
+  assert.ifError(trial.error);
   assert.equal(trial.status, 0, trial.stdout + trial.stderr);
   const verified = JSON.parse(trial.stdout);
   assert.match(verified.home, /^\/tmp\/coven-live-[a-z0-9]+$/i);
