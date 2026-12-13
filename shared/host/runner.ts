@@ -187,6 +187,15 @@ async function workOn(
   if (opts.resume) {
     const journalText = await readFile(journal, "utf8");
     const events = parseJournal(journalText);
+    const commitIndex = events.findIndex(e => e.type === "run.accepted");
+    if (commitIndex >= 0) {
+      // An unrelated parallel attempt can settle after the receipt is committed.
+      const conflict = events.some((e, i) => i > commitIndex
+        ? !["attempt.completed", "attempt.failed"].includes(e.type)
+        : e.type === "run.cancelled" || e.type === "acceptance.refused" ||
+          (e.type === "run.needs-operator" && e.cause !== "deadline"));
+      if (conflict) throw new Error("Conflicting history for run.accepted");
+    }
     const started = events.find((e) => e.type === "run.started");
     if (!started) throw new Error(`${runId}: journal has no run.started event`);
     startedAt = started.t;
@@ -245,6 +254,12 @@ async function workOn(
       const expected = [...Object.keys(step.on.accept.export), ...Object.keys(wf.inputExports ?? {}), "receipt.json"];
       const producer = step.on.requestChanges.returnTo;
       const reviewed = state.outputs.get(producer);
+      const decision = events.findLast(e => e.type === "review.decided" && e.attemptId === accepted.acceptance);
+      const output = state.outputs.get(reviewer.step);
+      if (decision?.decision !== "accept" || decision.reviewed !== reviewed?.attemptId ||
+          !output || output.attemptId !== accepted.acceptance || parseDecision(output.content).decision !== "accept") {
+        throw new Error("Missing or stale approval for run.accepted");
+      }
       if (!files || Object.keys(files).length !== expected.length ||
           expected.some(file => !Object.hasOwn(files, file)) ||
           !reviewed || reviewed.attemptId !== accepted.artifactAttempt ||

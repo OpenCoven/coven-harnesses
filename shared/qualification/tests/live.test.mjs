@@ -80,6 +80,12 @@ test("a late completion cannot conceal a false orphan during startup", () => {
   rows[4].control = "orphaned";
   assert.throws(() => verifyRecovery(rows, 0), /lost ownership/);
   rows[4].control = "running";
+  rows[4].controlExit = 0;
+  assert.throws(() => verifyRecovery(rows, 0), /exit/);
+  rows[4].controlExit = null;
+  rows[5].originalExit = 0;
+  assert.throws(() => verifyRecovery(rows, 0), /exit/);
+  rows[5].originalExit = null;
   rows[4].original = "running";
   assert.throws(() => verifyRecovery(rows, 0), /unresolved/);
 });
