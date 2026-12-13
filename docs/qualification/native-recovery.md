@@ -43,6 +43,8 @@ Each combination covered preview, refusal of unsupported bindings and changed ma
 
 ## Upgrade and release gate
 
+For each authorized release check, retain the package version and integrity value, the matching platform binary digest and the CLI and daemon versions. Confirm the release includes the upstream fix. Run 25 paired cycles using the command above. Require no exit on the orphaned review, no early exit or ownership loss on the suspended control, one normal control exit, producer reuse, one acceptance and unchanged reinspection. Then repeat the authenticated inventory and report scenarios for Claude and Copilot in the CLI and installed Cave terminal. Record missing surfaces separately.
+
 Finish runs launched by older CLIs before upgrading. A 0.5.3 supervisor sharing a home with the candidate daemon still suffered false orphaning because it never acquired a session lock. Use matching CLI and daemon versions.
 
 [Coven #2019](https://github.com/OpenCoven/coven/issues/2019) is closed. [Harness #7](https://github.com/OpenCoven/coven-harnesses/issues/7#issuecomment-7664399550) remains open for release qualification. Verify the installed binary against the published package, repeat the regression above and run the [live recovery matrix](live-recovery.md) with both starters, both profiles and fresh evidence directories on each available surface. A refused version needs its own qualification before the shipped profiles can accept it.

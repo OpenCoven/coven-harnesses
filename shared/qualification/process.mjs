@@ -72,6 +72,10 @@ export function verifyRecovery(states, exit) {
     throw Error("incomplete reconciliation observations");
   }
   if (states.slice(0, -1).some(s => !s.alive || !s.state?.includes("T") || s.control !== "running")) throw Error("live control lost ownership");
+  if (states.slice(0, -1).some(s => s.controlExit != null) ||
+      states.some(s => s.original === "orphaned" && s.originalExit != null)) {
+    throw Error("unexpected exit on a suspended control or orphaned review");
+  }
   if (states.at(-1).control !== "completed" || states.at(-1).controlExit !== 0 || exit !== 0) throw Error("control failed to complete");
   const terminal = ["orphaned", "failed", "killed", "cancelled"];
   if (states.slice(-3).some(s => !terminal.includes(s.original))) throw Error("dead review unresolved");

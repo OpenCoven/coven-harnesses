@@ -1,0 +1,6 @@
+{
+  "steps": {
+    "summarize": [{ "output": [{ "id": "invented", "outcome": "passed" }] }],
+    "verify": [{ "output": { "decision": "accept", "findings": [] } }]
+  }
+}

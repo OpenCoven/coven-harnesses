@@ -21,6 +21,30 @@ When resuming an accepted run, the host checks the reviewed attempt and the jour
 
 If the copy includes `shared/qualify.mjs`, run `node shared/qualify.mjs "$workflow" --json` for offline qualification. To inspect a saved run without dispatching work, use `node shared/qualify.mjs "$workflow" --run-dir <runDir> --json`, replacing `<runDir>` with the reported directory. For live evidence, select the same `COVEN_HOME` used for the run. Keep CLI versions in separate homes. Even a direct `coven sessions` query can migrate an older database. Qualification queries a temporary snapshot.
 
+## Check offline conformance
+
+Run these commands from a trusted standalone project. They load local workflow, CLI and policy code. They require neither provider credentials nor an installed Coven.
+
+```sh
+workflow=$(basename starters/*)
+node shared/conformance.mjs "$workflow"
+node shared/conformance.mjs "$workflow" --json
+```
+
+The command checks the definition, policy version, inputs, bindings, execution order, limits and effects. It uses the CLI's default recorded trace in a private temporary directory. It inspects the result twice, resumes the accepted run and checks that a changed replica fails inspection. The original accepted run stays under the printed directory. The changed replica is deliberately invalid. Keep the directory private.
+
+To test your own refusal rule, copy the successful trace to `fixtures/refusal.trace.json` inside the starter. Change the final producer answer to a plausible wrong result and retain an approving review. Conformance requires a mechanical refusal with no exported files or receipt. Without this optional trace, the domain refusal check is inapplicable. To test your verifier independently, also assert the specific expected reason in a domain test.
+
+Exit 0 means all applicable checks passed. Exit 1 indicates a failed check. Exit 2 indicates unavailable evidence such as a missing input or a timed-out child. Read `firstFailure` and the last item in `checks` before retrying. This offline result makes no claim about live session recovery.
+
+|Symptom|Next action|
+|---|---|
+|Definition or preview fails|Check the literal workflow name, reviewer reads, step names, limits and capability keys.|
+|An input is unavailable|Restore the named input, bundled roster or binding file.|
+|Scripted execution stops|Compare the selected trace with the workflow and current inputs.|
+|Resume rejects an approval|Preserve the journal and attempts. Compare the deciding review with the exact producer and inspect the original run read-only.|
+|Domain refusal fails|Check that the reviewer approved the incorrect revision and the policy independently rejects it.|
+
 ## Customize the domain
 
 Work inside `starters/$workflow/`. To derive another workflow from this copy, run `node harness.mjs create "$workflow" ../new-project --name new-project` from the standalone root, then change into the new project and repeat the commands above.

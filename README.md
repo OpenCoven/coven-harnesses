@@ -61,7 +61,10 @@ cd ../stock-check
 node harness.mjs preview stock-check --json
 node harness.mjs verify stock-check
 node shared/qualify.mjs stock-check --json
+node shared/conformance.mjs stock-check --json
 ```
+
+Use [offline conformance](AGENTS.md#check-offline-conformance) after editing a workflow. It checks the plan and recorded run, repeats inspection and resume, and confirms the inspector rejects a changed copy. The [shipment integration example](tests/integration/shipment.test.mjs) derives a second project with parallel totals, a correction and a deliberately wrong approval.
 
 Open `variance.json` and `receipt.json` in the reported run directory. The verifier compares two stock lists and accepts only the signed differences. Try [changing a count](starters/inventory-variance/README.md) and follow [the builder guide](AGENTS.md) to customize the rules.
 

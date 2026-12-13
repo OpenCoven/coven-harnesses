@@ -81,6 +81,12 @@ jobs:
           node --test 'tests/builder/*.test.mjs'
           node --test 'shared/qualification/tests/*.test.mjs'
           node --test 'tests/integration/*.test.mjs'
+      - name: Check offline conformance for all starters
+        working-directory: .
+        run: |
+          for starter in starters/*; do
+            node shared/conformance.mjs "${starter##*/}" --json
+          done
       - name: Test the inventory suite from a standalone copy
         working-directory: .
         run: |

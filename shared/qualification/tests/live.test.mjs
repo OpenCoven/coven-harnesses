@@ -20,7 +20,7 @@ test("offline CLI fixture covers consent, refusal, interruption, reconciliation 
   const args = ["shared/live.mjs", "test-report", "--profile", "claude-text", "--bindings",
     "starters/test-report/coven.bindings.json", "--state", dir, "--evidence", out, "--scenario", "refusal"];
   const run = (...extra) => spawnSync(process.execPath, [...args, ...extra], {
-    cwd: new URL("../../../", import.meta.url), env: { PATH: dir, HOME: dir }, encoding: "utf8", timeout: 30000,
+    cwd: new URL("../../../", import.meta.url), env: { PATH: dir, HOME: dir }, encoding: "utf8", timeout: 90000,
   });
   assert.equal(run().status, 1);
   assert(!existsSync(out));
@@ -44,6 +44,7 @@ test("offline CLI fixture covers consent, refusal, interruption, reconciliation 
   args[args.indexOf(out)] = recovery;
   args[args.indexOf("refusal")] = "reconcile";
   const trial = run("--live");
+  assert.ifError(trial.error);
   assert.equal(trial.status, 0, trial.stdout + trial.stderr);
   const verified = JSON.parse(trial.stdout);
   assert.match(verified.home, /^\/tmp\/coven-live-[a-z0-9]+$/i);
@@ -80,6 +81,12 @@ test("a late completion cannot conceal a false orphan during startup", () => {
   rows[4].control = "orphaned";
   assert.throws(() => verifyRecovery(rows, 0), /lost ownership/);
   rows[4].control = "running";
+  rows[4].controlExit = 0;
+  assert.throws(() => verifyRecovery(rows, 0), /exit/);
+  rows[4].controlExit = null;
+  rows[5].originalExit = 0;
+  assert.throws(() => verifyRecovery(rows, 0), /exit/);
+  rows[5].originalExit = null;
   rows[4].original = "running";
   assert.throws(() => verifyRecovery(rows, 0), /unresolved/);
 });

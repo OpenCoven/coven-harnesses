@@ -361,9 +361,9 @@ test("pipelined scheduling: a step starts when its own reads are ready, not when
   };
   const trace: Trace = {
     steps: {
-      fast: [{ delayMs: 10, output: "fast" }],
-      slow: [{ delayMs: 300, output: "slow" }],
-      after: [{ delayMs: 10, output: line }],
+      fast: [{ output: "fast" }],
+      slow: [{ output: "slow" }],
+      after: [{ output: line }],
       review: [
         {
           output: {
@@ -375,7 +375,22 @@ test("pipelined scheduling: a step starts when its own reads are ready, not when
       ],
     },
   };
-  const res = await runWorkflow({ root, workflow: wf, bindings: BINDINGS, executor: new ScriptedExecutor(trace, root) });
+  // Keep slow in flight until after starts, independent of filesystem latency.
+  const executor = new ScriptedExecutor(trace, root);
+  const replay = executor.execute.bind(executor);
+  let releaseSlow!: () => void;
+  const afterStarted = new Promise<void>((resolve) => { releaseSlow = resolve; });
+  executor.execute = async (assignment, signal) => {
+    if (assignment.step === "slow") {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Expected after to start before slow finished")), 15000);
+        afterStarted.then(() => { clearTimeout(timer); resolve(); });
+      });
+    }
+    if (assignment.step === "after") releaseSlow();
+    return replay(assignment, signal);
+  };
+  const res = await runWorkflow({ root, workflow: wf, bindings: BINDINGS, executor });
   assert.equal(res.status, "accepted");
   const order = (await events(res.runDir)).map((e) => `${e.type}:${e.attemptId ?? ""}`);
   assert.ok(
