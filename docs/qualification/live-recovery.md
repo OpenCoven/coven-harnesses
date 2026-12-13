@@ -50,7 +50,7 @@ node shared/qualify.mjs "$workflow" --run-dir "$run" --json
 
 ## Released behavior
 
-Coven CLI 0.5.3 on macOS arm64 marked both the dead review and the live control orphaned at startup. Releasing the control allowed it to finish normally. A final ledger snapshot alone misses the false orphan. Keep [#7](https://github.com/OpenCoven/coven-harnesses/issues/7) open until a released binary passes the control check. [Coven #2019](https://github.com/OpenCoven/coven/issues/2019) tracks native ownership. The harness never repairs ledger records.
+Coven CLI 0.5.3 on macOS arm64 marked both the dead review and the live control orphaned at startup. Releasing the control allowed it to finish normally. A final ledger snapshot alone misses the false orphan. Keep [#7](https://github.com/OpenCoven/coven-harnesses/issues/7) open until a released binary passes the control check. The [merged correction](native-recovery.md#observed-results) passed the paired regression. The [authenticated source checks](native-recovery.md#authenticated-source-checks) used private copies because the shipped profiles reject source versions. The harness never repairs ledger records.
 
 ### macOS matrix for Coven 0.5.3
 

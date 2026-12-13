@@ -117,7 +117,7 @@ flowchart LR
         boot --> control["Live control"]
         dead --> orphan["Orphaned"]
         control -->|0.5.3| lost["False orphan"]
-        control -->|Candidate| held["Running"]
+        control -->|Merged source| held["Running"]
         orphan --> restart["Restart preserves both"]
         held --> restart
         restart --> release["Release control"]
@@ -125,7 +125,7 @@ flowchart LR
     end
 ```
 
-A replacement receipt proves host recovery. It cannot establish that the daemon kept a suspended process alive in the ledger. The [paired regression](https://github.com/OpenCoven/coven-harnesses/blob/main/docs/qualification/native-recovery.md) checks both startup orders. Version 0.5.3 falsely orphaned the control even though it later completed. The fixed path shown here was observed on source candidates. Check [the release gate](https://github.com/OpenCoven/coven-harnesses/issues/7) before relying on a published version.
+A replacement receipt proves host recovery. It cannot establish that the daemon kept a suspended process alive in the ledger. The [paired regression](https://github.com/OpenCoven/coven-harnesses/blob/main/docs/qualification/native-recovery.md) checks both startup orders. Version 0.5.3 falsely orphaned the control even though it later completed. The [merged CLI](https://github.com/OpenCoven/coven/pull/2043) holds a lock for each direct session. A suspended supervisor keeps its lock through daemon startup. Check [the release gate](https://github.com/OpenCoven/coven-harnesses/issues/7) before relying on a published version.
 
 Resume by repeating the original `run` command with `--resume <run-id>`, the same runs directory, bindings and runtime. Restore the original CLI, backend, engine and manifest if the runtime changed. SIGINT cancels without an accepted artifact or receipt. The [operator guide](../../AGENTS.md) explains live setup and cancellation. Use separate homes per CLI version and finish older runs before upgrading.
 

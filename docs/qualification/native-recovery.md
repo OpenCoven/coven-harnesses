@@ -17,13 +17,22 @@ The fixture stops a separate CLI supervisor with its worker waiting for release.
 
 ## Observed results
 
-On macOS arm64, the native npm binary for Coven 0.5.3 and a clean build of [upstream main before the fix](https://github.com/OpenCoven/coven/commit/a4daa5fe1ebcb74ea58895ec2b1b69dd9c744b3d) marked both sessions orphaned. The control was still suspended and later completed. The [first source candidate](https://github.com/OpenCoven/coven/issues/2019#issuecomment-7658577591) at `ae89c35f` passed 25 cycles with 100 distinct ledger IDs. Twelve cycles started the daemon before resume and thirteen started it afterward.
+On macOS arm64, Coven 0.5.3 from npm and a clean build of [main before the fix](https://github.com/OpenCoven/coven/commit/a4daa5fe1ebcb74ea58895ec2b1b69dd9c744b3d) marked both sessions orphaned. The control was still suspended and later completed. Check its status during startup as well as after release.
 
-The follow-up at `15f65228` removes the lock file before propagating a nonzero process exit. It passed another 25 cycles on macOS arm64 and 25 on Ubuntu 24.04 arm64. Each platform used Node 24.22.0 and the same regression. The Linux guest also passed offline qualification and read-only inspection for both starters. Claude was logged out and Copilot had no authentication there.
+[Coven #2043](https://github.com/OpenCoven/coven/pull/2043) merged at [`cb9e20d1`](https://github.com/OpenCoven/coven/commit/cb9e20d1680d17b6eda5e84bcb4289473c329330). A direct CLI supervisor holds an operating system lock for its ledger ID from before the row appears until it records the outcome. Suspension preserves the lock. Process death releases it. A leftover file alone cannot keep a dead session running.
+
+The merge commit passed 25 cycles each on macOS and Ubuntu 24.04 arm64. On December 13, 2026, a repeat with [harness `5f498aa4`](https://github.com/OpenCoven/coven-harnesses/commit/5f498aa46c729a4bed24e10d95978f16b5192c49) and Node 24.22.0 produced the following results.
+
+| Platform | Coven source | Start before resume | Start after resume | False orphans |
+| --- | --- | ---: | ---: | ---: |
+| macOS arm64 | [`167243ac`](https://github.com/OpenCoven/coven/commit/167243ac3bb6db8b3446e2b8c228f68a9c8cc822) | 12 | 13 | 0 |
+| Ubuntu arm64 | `cb9e20d1` | 12 | 13 | 0 |
+
+All 50 runs orphaned the killed review without inventing an exit, preserved the control through both starts and accepted once. Both Linux starters passed offline qualification and read-only inspection. Claude reported it was logged out and Copilot found no authentication, so the live results below cover macOS only.
 
 ## Authenticated source checks
 
-The `ae89c35f` candidate also ran both standalone workflows through the normal CLI and the installed Cave 0.5.24 terminal on macOS arm64. The shipped profiles refused its source version. Only disposable diagnostic copies admitted the exact source descriptor. The workflow, manifests and acceptance rules stayed unchanged.
+The CLI and installed Cave 0.5.24 terminal ran both standalone workflows on macOS arm64 with Coven built from `167243ac` and engine 0.9.4. The shipped profiles refused this build before dispatch. After native protocol checks, private copies admitted only the exact source version `0.5.3-45-g167243ac` in place of `0.5.3`. The workflows, manifests and acceptance rules stayed unchanged.
 
 | Provider | Report, CLI and Cave | Inventory, CLI and Cave | Native cancellation |
 |---|---|---|---|
@@ -36,4 +45,4 @@ Each combination covered preview, refusal of unsupported bindings and changed ma
 
 Finish runs launched by older CLIs before upgrading. A 0.5.3 supervisor sharing a home with the candidate daemon still suffered false orphaning because it never acquired a session lock. Use matching CLI and daemon versions.
 
-[Upstream issue #2019](https://github.com/OpenCoven/coven/issues/2019) tracks native recovery. Keep [harness issue #7](https://github.com/OpenCoven/coven-harnesses/issues/7) open until a published binary containing the fix passes the paired check. Verify the installed binary against the published package, repeat the regression above and run the [live recovery matrix](live-recovery.md) with both starters, both profiles and fresh evidence directories on each available surface. A refused version needs its own qualification before the shipped profiles can accept it.
+[Coven #2019](https://github.com/OpenCoven/coven/issues/2019) is closed. [Harness #7](https://github.com/OpenCoven/coven-harnesses/issues/7#issuecomment-7664399550) remains open for release qualification. Verify the installed binary against the published package, repeat the regression above and run the [live recovery matrix](live-recovery.md) with both starters, both profiles and fresh evidence directories on each available surface. A refused version needs its own qualification before the shipped profiles can accept it.
