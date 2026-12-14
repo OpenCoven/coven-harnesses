@@ -57,3 +57,9 @@ node --test 'shared/qualification/tests/*.test.mjs'
 ```
 
 A read-only SQLite connection can still create shared-memory and write-ahead log files. The inspector stages the database and any WAL in private temporary storage before invoking Coven. It checks file identity, size and modification metadata around the copy. A changing ledger, pending rollback journal or unexpected file type gives an incomplete result. Retry after the store settles. Leave the original database and its sidecars together.
+
+## Recover after an input refusal
+
+Before returning an accepted result, moving staged exports or repairing an interrupted run, resume checks every saved input under `inputs/` against the digest manifest in `run.started`. A missing or unreadable file, a digest mismatch or an incomplete or unexpected set of keys stops recovery without changing the evidence. Editing project inputs has no effect on an existing run.
+
+Preserve the run directory. Restore missing or changed snapshots only from an exact, trusted copy of the original inputs. Never edit journal digests to fit available files. If the manifest is damaged or the originals are unavailable, start a new run. Otherwise retry `node harness.mjs run test-report --resume <run-id> --json` with the original workflow and bindings, then inspect the accepted run again.

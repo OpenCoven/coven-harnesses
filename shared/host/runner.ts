@@ -179,7 +179,7 @@ async function workOn(
 
   // ---- start or resume -------------------------------------------------
   let startedAt: string;
-  let startedInputs: Record<string, string> | undefined;
+  const inputs: Record<string, string> = {};
   // The budget a run started with is journaled, so editing the workflow
   // cannot change the deadline of a run that already exists.
   let deadlineMs = wf.limits.deadlineMs;
@@ -199,7 +199,6 @@ async function workOn(
     const started = events.find((e) => e.type === "run.started");
     if (!started) throw new Error(`${runId}: journal has no run.started event`);
     startedAt = started.t;
-    startedInputs = started.inputs as Record<string, string>;
     // A run is finished by the executor and under the workflow it began with.
     // Otherwise a live run could be resumed, and accepted, from recorded fixtures.
     if (started.executor !== opts.executor.name) {
@@ -231,6 +230,26 @@ async function workOn(
       if (!preflight || !started.preflight || workflowDigest(started.preflight) !== started.runtimeDigest ||
           workflowDigest(preflight) !== started.runtimeDigest) {
         throw new Error("Runtime changed. Restore the original CLI, backend and manifest or start a new run.");
+      }
+    }
+    // Check the complete snapshot before replay can lead to promotion or
+    // recovery writes. Keep these same contents for any resumed work.
+    const recorded = started.inputs;
+    if (!recorded || typeof recorded !== "object" || Array.isArray(recorded)) {
+      throw new Error(`${runId}: invalid input digest manifest`);
+    }
+    for (const name of Object.keys(recorded)) {
+      if (!Object.hasOwn(paths, name)) throw new Error(`${runId}: unexpected input digest in journal`);
+    }
+    for (const [name, rel] of Object.entries(paths)) {
+      if (!Object.hasOwn(recorded, name)) throw new Error(`${runId}: missing input digest for "${name}"`);
+      try {
+        inputs[name] = await readFile(join(runDir, "inputs", rel), "utf8");
+      } catch {
+        throw new Error(`${runId}: input snapshot "${name}" is missing or unreadable`);
+      }
+      if (sha256(inputs[name]) !== (recorded as Record<string, unknown>)[name]) {
+        throw new Error(`${runId}: input snapshot "${name}" does not match its journaled digest`);
       }
     }
     await replay(events, state, runDir, wf);
@@ -322,7 +341,8 @@ async function workOn(
       const dest = join(runDir, "inputs", rel);
       await mkdir(dirname(dest), { recursive: true });
       await copyFile(join(opts.root, rel), dest);
-      digests[name] = sha256(await readFile(dest, "utf8"));
+      inputs[name] = await readFile(dest, "utf8");
+      digests[name] = sha256(inputs[name]);
     }
     startedAt = (
       await emit("run.started", {
@@ -339,18 +359,6 @@ async function workOn(
     deadline = Date.parse(startedAt) + deadlineMs;
   }
 
-  // Inputs always come from the run's snapshot, never the live files.
-  const inputs: Record<string, string> = {};
-  for (const [name, rel] of Object.entries(paths)) {
-    inputs[name] = await readFile(join(runDir, "inputs", rel), "utf8");
-  }
-  if (startedInputs) {
-    for (const [name, digest] of Object.entries(startedInputs)) {
-      if (sha256(inputs[name] ?? "") !== digest) {
-        throw new Error(`${runId}: input snapshot "${name}" does not match its journaled digest`);
-      }
-    }
-  }
   // The time budget belongs to the run, not to each process that works on it.
   // (A timer cannot be set further ahead than 2^31-1 ms; the loop checks the clock too.)
   const deadlineSignal = AbortSignal.timeout(Math.min(2 ** 31 - 1, Math.max(0, deadline - Date.now())));
