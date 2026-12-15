@@ -4,7 +4,7 @@ Harnesses compatible with the OpenCoven substrate.
 
 A harness turns a domain brief into a recoverable run across familiars. The domain declares the *capabilities* it needs. The operator's Coven decides *which* familiars do the work. A shared host owns IDs, attempts, receipts, recovery and acceptance checks.
 
-[Follow one run from inputs to receipt](docs/architecture/how-a-harness-works.md) · [Build your first harness](#build-a-harness)
+[Documentation](docs/README.md) · [Quickstart](#build-a-harness) · [Hands-on tutorial](docs/first-workflow.md) · [Illustrated walkthrough](docs/architecture/how-a-harness-works.md)
 
 ## Who owns each decision?
 
