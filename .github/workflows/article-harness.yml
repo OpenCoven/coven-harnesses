@@ -11,7 +11,7 @@ on:
       - "harness.mjs"
       - "AGENTS.md"
       - "README.md"
-      - "docs/architecture/**"
+      - "docs/**"
       - ".github/workflows/article-harness.yml"
   push:
     branches: [main]
@@ -24,7 +24,7 @@ on:
       - "harness.mjs"
       - "AGENTS.md"
       - "README.md"
-      - "docs/architecture/**"
+      - "docs/**"
       - ".github/workflows/article-harness.yml"
 
 permissions:

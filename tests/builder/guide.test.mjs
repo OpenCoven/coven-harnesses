@@ -25,6 +25,12 @@ function checkLinks(base, file) {
   }
 }
 
+test("documentation links and heading fragments resolve in the checkout", () => {
+  for (const name of readdirSync(join(root, "docs"))) {
+    if (name.endsWith(".md")) checkLinks(root, "docs/" + name);
+  }
+});
+
 test("four distinct Mermaid views explain the builder path", () => {
   const blocks = ["README.md", guide].flatMap(file => {
     checkLinks(root, file);
